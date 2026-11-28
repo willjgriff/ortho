@@ -9,6 +9,7 @@ export GE_TAG=${GE_TAG:-gemma4_31b}
 PROJ=/workspace/llm-reward-hacking-ablation
 if [ "$GE_TAG" = gemma4_31b ]; then OUTROOT=/root/gemma_envs_out; DEST=second_model/gemma4_31b/envs; REPORT=$PROJ/box_report/gemma_envs; RDEST=$DEST; SINCE=2026-11-27T11
 else OUTROOT=/root/mp_out/$GE_TAG; DEST=model_pilots/$GE_TAG; REPORT=$PROJ/box_report/model_pilots; RDEST=model_pilots; SINCE=2026-11-28T11; fi
+case $GE_TAG in flint_40b|laguna_xs21|north_mini_code|kat_coder_v25|qwen36_35b) DEST=model_pilots_2/$GE_TAG; REPORT=$PROJ/box_report/model_pilots_2; RDEST=model_pilots_2; SINCE=2026-11-28T15;; esac   # sweep/mission_model_pilots_2.md
 S=$OUTROOT/stage
 PULLED=$OUTROOT/pulled
 what=${*:-records inspect_logs runs acts vectors box_logs report private}

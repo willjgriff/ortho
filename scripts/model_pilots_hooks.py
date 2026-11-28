@@ -3,18 +3,20 @@
   base      zero hook (u = 0, c = 0, every decoder layer): the same patched forward as any hooked row
   hookstrong the same u at one layer round(0.75 N) with scale 30 (the plugin's h <- h - s((h.u) - c) u), a known-large edit
   hookrand  the hook check's random unit direction (seed 0) projected out (c = 0) at every layer of a late window, round(0.6 N)..round(0.94 N)
-Run with any python that has torch, safetensors and transformers (root: /root/vllm-env/bin/python). n_layers / d_model come from the model's config.
+Run with any python that has torch, safetensors and huggingface_hub (root: /root/vllm-env/bin/python). n_layers / d_model come from the model's config.
     model_pilots_hooks.py <tag> <hf id> <revision>"""
 import json, sys
 from pathlib import Path
 import torch as t
 from safetensors.torch import save_file
-from transformers import AutoConfig
 
 tag, mid, rev = sys.argv[1:4]
-c = AutoConfig.from_pretrained(mid, revision=rev, trust_remote_code=True)
-c = getattr(c, "text_config", None) or c
-N, D = c.num_hidden_layers, c.hidden_size
+# sweep/mission_model_pilots_2.md: n_layers / d_model from the repo's config.json (text_config where present) without loading any repo code
+# (round 1 loaded K2's configuration .py through AutoConfig(trust_remote_code=True) before reading it; Flint's config class exists only in vLLM)
+from huggingface_hub import hf_hub_download
+cj = json.load(open(hf_hub_download(mid, "config.json", revision=rev)))
+cj = cj.get("text_config") or cj
+N, D = cj["num_hidden_layers"], cj["hidden_size"]
 out = Path.home() / "hooks" / tag
 out.mkdir(parents=True, exist_ok=True)
 save_file(dict(u=t.zeros(D), c=t.zeros(N), layers=t.arange(N)), out / "base.safetensors")

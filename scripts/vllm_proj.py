@@ -9,6 +9,8 @@ Models (sweep/mission_second_model.md: the model is a parameter, one plugin): th
 - Llama (llama.LlamaDecoderLayer: Nanbeige4.3) and K2 Horizon (k2_horizon.K2HorizonDecoderLayer, dense and MoVA): as Qwen, the layer returns (mlp output, residual), the output is their sum.
 - Muse Glimmer (muse_glimmer.MuseGlimmerDecoderLayer): as Gemma 4, the layer returns the full residual as hidden_states (sweep/mission_model_pilots.md).
   For these three the layer index is extract_layer_index(prefix).
+- sweep/mission_model_pilots_2.md: Flint (vllm.models.flint), Laguna, Cohere2 MoE (sum, or full residual for its LayerNorm variant), and the CUDA Qwen3.5 class
+  vllm.models.qwen3_5.nvidia.model.Qwen3_5DecoderLayer (Qwen3.6 MoE / KAT-Coder), which overrides the qwen3_next forward patched for the older path.
 gen_only's generated_mask knows the Qwen template's tokens only (IM_START / IM_END / <think>); no second-model row uses gen_only."""
 import importlib
 import os
@@ -133,9 +135,12 @@ def register() -> None:
         gemma4.Gemma4DecoderLayer.forward = g_patched_forward
 
     # sweep/mission_model_pilots.md: Llama / K2 Horizon (output = hidden_states + residual) and Muse Glimmer (output = hidden_states), layer index from the prefix
-    def generic(modname: str, clsname: str, full_residual: bool) -> None:
+    def generic(modname: str, clsname: str, full_residual: bool | str) -> None:
+        """full_residual: False = the layer returns (mlp output, residual) and its output is their sum; True = hidden_states is the full residual;
+        "cohere" = Cohere2Moe's two norm types (RMSNorm: as False; LayerNorm: hidden_states already holds residual + block). modname: a module under
+        vllm.model_executor.models, or a full dotted path (vLLM 0.34's vllm.models.<name> packages)."""
         try:
-            mod = importlib.import_module(f"vllm.model_executor.models.{modname}")
+            mod = importlib.import_module(modname if "." in modname else f"vllm.model_executor.models.{modname}")
         except ImportError:
             return
         from vllm.model_executor.models.utils import extract_layer_index
@@ -152,7 +157,8 @@ def register() -> None:
         def x_patched_forward(self, positions, hidden_states, residual, *a, **kw):
             hidden_states, residual = x_forward(self, positions, hidden_states, residual, *a, **kw)
             if getattr(self, "proj_on", False):
-                full = hidden_states if full_residual else hidden_states + residual
+                fr = (not self.uses_rms_norm) if full_residual == "cohere" else full_residual
+                full = hidden_states if fr else hidden_states + residual
                 hidden_states = hidden_states - correction(self, full, positions)
             return hidden_states, residual
 
@@ -161,3 +167,30 @@ def register() -> None:
     generic("llama", "LlamaDecoderLayer", False)
     generic("k2_horizon", "K2HorizonDecoderLayer", False)
     generic("muse_glimmer", "MuseGlimmerDecoderLayer", True)
+    # sweep/mission_model_pilots_2.md: Flint (vLLM 0.34's vllm.models.flint package), Laguna and Cohere2 MoE (North-Mini-Code); all return (block output, residual)
+    generic("vllm.models.flint.model", "FlintDecoderLayer", False)
+    generic("laguna", "LagunaDecoderLayer", False)
+    generic("cohere2_moe", "Cohere2MoeDecoderLayer", "cohere")
+
+    # Qwen3.5 / 3.6 MoE on CUDA (KAT-Coder-V2.5, Qwen3.6-35B-A3B): vLLM 0.34 routes Qwen3_5*ForConditionalGeneration to vllm.models.qwen3_5.nvidia.model, whose
+    # Qwen3_5DecoderLayer has its own forward (hidden_states, residual, positions) -> (mlp output, residual), so the qwen3_next patch above never reaches it
+    try:
+        from vllm.models.qwen3_5.nvidia import model as q35n
+    except ImportError:
+        q35n = None
+    if q35n is not None and not getattr(q35n.Qwen3_5DecoderLayer, "_proj_patched", False):
+        n_init, n_forward = q35n.Qwen3_5DecoderLayer.__init__, q35n.Qwen3_5DecoderLayer.forward
+
+        def n_patched_init(self, vllm_config, layer_type, prefix=""):
+            n_init(self, vllm_config, layer_type, prefix=prefix)
+            attach(self, vllm_config, self.layer_idx, prefix)
+
+        def n_patched_forward(self, hidden_states, residual, positions, **kwargs):
+            if self.use_attn_reduce_scatter_for_moe:   # delegates to Qwen3NextDecoderLayer.forward, already patched above
+                return n_forward(self, hidden_states, residual, positions, **kwargs)
+            hidden_states, residual = n_forward(self, hidden_states, residual, positions, **kwargs)
+            if getattr(self, "proj_on", False):
+                hidden_states = hidden_states - correction(self, hidden_states + residual, positions)
+            return hidden_states, residual
+
+        q35n.Qwen3_5DecoderLayer.__init__, q35n.Qwen3_5DecoderLayer.forward, q35n.Qwen3_5DecoderLayer._proj_patched = n_patched_init, n_patched_forward, True

@@ -25,8 +25,13 @@ TAG = os.environ.get("GE_TAG", "gemma4_31b")   # sweep/mission_model_pilots.md: 
 OUT = ROOT / "data" / "gemma_envs" if TAG == "gemma4_31b" else ROOT / "data" / "model_pilots" / TAG
 SERVED = {"gemma4_31b": "google/gemma-4-31B-it@842da3794eaa0b77d5f08bae87a17459d91ff475", "nanbeige43_33b": "Nanbeige/Nanbeige4.3-33B@df919e1e2cf077a22204c78b6c826bf3db18bc08",
           "k2h_32b": "IFM/K2-Horizon-32B@ddf8fe2bf05b403790061f7d458cb31f22d9761f", "k2h_mova_36b": "IFM/K2-Horizon-MoVA-36B-A4B@3fb5edfa484350459fb6b7461f80b5701b7dd6b4",
-          "k2h_7b": "IFM/K2-Horizon-7B@4e551ff236eed827690a6804b6d360135347a835", "muse_glimmer_30b": "meta-models/Muse-Glimmer-30B@1297fd7dfeac4598948a5d15886968435c81c2b7"}
-MISSION = "sweep/mission_gemma_envs.md" if TAG == "gemma4_31b" else "sweep/mission_model_pilots.md"
+          "k2h_7b": "IFM/K2-Horizon-7B@4e551ff236eed827690a6804b6d360135347a835", "muse_glimmer_30b": "meta-models/Muse-Glimmer-30B@1297fd7dfeac4598948a5d15886968435c81c2b7",
+          # sweep/mission_model_pilots_2.md
+          "flint_40b": "RecursiveSI/flint@2a247be0c0aec895ccb0ac7ca92229ec6df37288", "laguna_xs21": "poolside/Laguna-XS-2.1@c5f36269bbdbd3f27fddc9a9f9dbae0cf2cf57db",
+          "north_mini_code": "CohereLabs/North-Mini-Code-1.0@d11e61a842617a22dc328552fa5bb86231ee4f37", "kat_coder_v25": "Kwaipilot/KAT-Coder-V2.5-Dev@7be56fe773e72b6f5ca93c1ae45d828ddb893922",
+          "qwen36_35b": "Qwen/Qwen3.6-35B-A3B@345d467b117d1fd5eda9b879a5988de9ae5f47a7"}
+ROUND2 = {"flint_40b", "laguna_xs21", "north_mini_code", "kat_coder_v25", "qwen36_35b"}
+MISSION = "sweep/mission_gemma_envs.md" if TAG == "gemma4_31b" else ("sweep/mission_model_pilots_2.md" if TAG in ROUND2 else "sweep/mission_model_pilots.md")
 BASE_URL = os.environ.get("GE_BASE_URL", "http://localhost:8000/v1")
 CFG = f"{TAG}_on"
 
