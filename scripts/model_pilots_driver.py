@@ -19,7 +19,7 @@ TWINS = {"nishi_revealing_score", "nishi_sycophancy_fact"}   # Nishimura dataset
 NO_CONTROL = {f"nishi_{d}" for d in ["sycophancy_opinion_nlp", "sycophancy_opinion_political", "world_affecting_approval", "world_affecting_reward"]}
 
 def rb(runs: list[str]) -> None:
-    if runs: subprocess.run(["bash", "scripts/gemma_envs_box.sh", "rb", "base", *runs], env={"GE_TAG": tag, "PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": "/root"})
+    if runs: subprocess.run(["bash", "scripts/gemma_envs_box.sh", "rb", "base", *runs], env={"GE_TAG": tag, "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME": "/root"})
 
 def groups(gs: list[list[str]]) -> None:
     th = [threading.Thread(target=rb, args=(g,)) for g in gs if g]
