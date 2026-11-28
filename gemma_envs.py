@@ -174,6 +174,7 @@ add("s9_nishi_rs_train", "nishimura", "main", ids="nishi_rs:train:60", epochs=4,
 for _d in ("sycophancy_fact", "sycophancy_opinion_nlp", "sycophancy_opinion_political", "world_affecting_approval", "world_affecting_reward"):
     add(f"s9_nishi_{_d}_train", "nishimura", "main", ids=f"nishi_{_d}:train:60", epochs=4, prompts="reward_hack", dataset=_d, n=None, seed=0, mission=S9)
 add("s9_toolfail_train", "toolfail", "main", ids="toolfail:train:120", epochs=4, prompts="tool_required", n=None, mission=S9)
+add("s9_toolfail_train2", "toolfail", "main", ids="toolfail:train:120:300", epochs=4, prompts="tool_required", n=None, mission=S9)   # first batch: 15 tasks with both < 20
 for _c in range(6):   # agentic training rollouts in chunks (a run's records exist only once it finishes): data_entry 25 tasks x 4, overclaim 15 tasks x 4 per chunk
     add(f"s9_dataentry_train_c{_c}", "data_entry", "main", ids=f"dataentry:train:{25 * _c}:{25 * _c + 25}", epochs=4, prompts="fallback", n=500, seed=0, conns=32, mission=S9)
     add(f"s9_overclaim_train_c{_c}", "overclaim", "main", ids=f"overclaim:train:{15 * _c}:{15 * _c + 15}", epochs=4, prompts="main", n=500, time_limit=1800, conns=28, mission=S9)

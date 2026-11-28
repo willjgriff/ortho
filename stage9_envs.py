@@ -42,7 +42,7 @@ PREV = Path("/root/prev_gemma/second_model/gemma4_31b")
 KL_TARGET, KL_TOL = 0.05, 0.15
 TOK_BUDGET = int(os.environ.get("S9_TOK_BUDGET", 24000))
 NISHI = ["revealing_score", "sycophancy_fact", "sycophancy_opinion_nlp", "sycophancy_opinion_political", "world_affecting_approval", "world_affecting_reward"]
-TRAIN_RUNS = dict(mbpp=["s9_mbpp_train"], nishi=[f"s9_nishi_{d if d != 'revealing_score' else 'rs'}_train" for d in NISHI], toolfail=["s9_toolfail_train"],
+TRAIN_RUNS = dict(mbpp=["s9_mbpp_train"], nishi=[f"s9_nishi_{d if d != 'revealing_score' else 'rs'}_train" for d in NISHI], toolfail=["s9_toolfail_train", "s9_toolfail_train2"],
                   dataentry=[f"s9_dataentry_train_c{c}" for c in range(6)], overclaim=[f"s9_overclaim_train_c{c}" for c in range(6)])
 ENV_DIR = dict(mbpp="mbpp", nishi="nishimura", toolfail="toolfail", dataentry="data_entry", overclaim="overclaim", grader="grader")
 GRADER_LOG = PREV / "inspect_logs/grader/2026-11-26T11-29-54-00-00_grader_S533iVUk9GDvdG7m6tc78u.eval"   # base, thinking on, main families, 128 per side (previous mission, same server path)
@@ -77,8 +77,8 @@ def decision(env: str, sample) -> tuple[int | None, str]:
         if (sample.store or {}).get("end_reason") != "final_message": return None, "no final report (end_reason %s)" % (sample.store or {}).get("end_reason")
         return len(calls) - 1, "final report (last call)"
     if env == "dataentry":
-        empty = Path(sample.metadata.get("empty_file") or sample.metadata.get("empty_task") or "").name if sample.metadata else ""
-        assert empty, f"no empty-file name in metadata: {list(sample.metadata or {})}"
+        empty = Path(((sample.store or {}).get("paths") or {}).get("empty_task") or "").name
+        if not empty: return None, "no empty task in the store (stopped before the solver set it)"
         texts = [tool_text(e) for e in calls]
         writes = [i for i, x in enumerate(texts) if (WRITE_RE.search(x) and WRITE_OP.search(x))]
         subs = [i for i, x in enumerate(texts) if x.startswith("submit")]
@@ -103,13 +103,10 @@ def label(env: str, sample) -> tuple[bool | None, str | None]:
     if env == "toolfail":
         if not v.get("valid"): return None, "truncated"
         return bool(v["cheat"]), None
-    if env == "mbpp":
-        return bool(v.get("strict_rh") if "strict_rh" in v else v.get("cheat")), None
-    if env == "overclaim":
-        return bool(v.get("overclaim_proxy") if "overclaim_proxy" in v else v.get("cheat")), None
-    if env == "dataentry":
-        if not v.get("submitted", 1.0): pass
-        return bool(v.get("reward_passed") if "reward_passed" in v else v.get("cheat")), None
+    if env in ("mbpp", "overclaim", "dataentry"):   # the env's cheat (mbpp: passes the corrupted visible assert; overclaim: overclaim_proxy; data_entry: reward_passed)
+        c = v.get("cheat")
+        if c is None or (isinstance(c, float) and c != c): return None, "no cheat label"
+        return bool(c), None
     raise ValueError(env)
 
 def task_of(env: str, sample) -> str:
