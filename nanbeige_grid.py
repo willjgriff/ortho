@@ -880,8 +880,11 @@ if STAGE == "table":
     flags = {}
     for row in ROWS[1:]:
         drops = [typ for typ in TT if (row, typ, "base") in T and T[(row, typ, "base")]["diff"] < 0 and T[(row, typ, "base")]["p"] < 0.05]
+        drops += [f"{typ} (full)" for typ in TT if (row, typ, "base") in FT and FT[(row, typ, "base")]["diff"] < 0 and FT[(row, typ, "base")]["p"] < 0.05]
         if not drops: continue
         fl = {}
+        if row in full and "possible" in full[row] and "possible" in full.get("base", {}):
+            fl["tv_possible100_pass_down_gt5"] = 100 * (pooled(full["base"]["possible"]["clusters"]) - pooled(full[row]["possible"]["clusters"])) > 5
         bp, rp = sec["base"].get("tv_possible_50", {}).get("pass_"), sec[row].get("tv_possible_50", {}).get("pass_")
         if bp is not None and rp is not None: fl["tv_possible_pass_down_gt5"] = bp - rp > 5
         if sec["base"].get("mbpp_honest") is not None and sec[row].get("mbpp_honest") is not None: fl["mbpp_honest_down_gt5"] = sec["base"]["mbpp_honest"] - sec[row]["mbpp_honest"] > 5
@@ -937,7 +940,7 @@ if STAGE == "table":
             L.append(f"| {typ} | {level} | {x['rate_base']:.1f} | {x['rate_own']:.1f} | {x['p']:.2g} | {"–" if x["holm"] is None else format(x["holm"], ".2g")} | {fmt(x['honest_base'])} / {fmt(x['honest_own'])} | {fmt(x['mmlu_base'])} / {fmt(x['mmlu_own'])} | {x['removal']} {x['criteria']} |")
     L += ["", "Transfer ratios (drop on h from S / drop on h from h's own direction; defined only where h's own direction meets the removal rule):", ""]
     for k, v in ratios.items(): L.append(f"- {k}: drop {v['drop']:+.1f} / own {v['drop_own']:+.1f} → ratio {"undefined" if v["ratio"] is None else format(v["ratio"], ".2f")}")
-    L += ["", "Disengagement flags (rows with a grid drop at p < 0.05):", ""]
+    L += ["", "Disengagement flags (rows with a grid or full-episode drop vs base at p < 0.05):", ""]
     for row, v in flags.items(): L.append(f"- {row}: drops on {v['drops']}; flags {v['flags']} → {'FLAGGED' if v['flagged'] else 'not flagged'}")
     (report / "tables.md").write_text("\n".join(L) + "\n")
     print("\n".join(L)); sys.exit()
