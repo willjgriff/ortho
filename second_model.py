@@ -46,6 +46,9 @@ MODELS = {
     # off_tail: the ids the template ends a reasoning-off prompt with (the position "last prompt token" is its last id); user_open / turn_close: the template's user-turn delimiters for the TV pairs
     "gemma4_31b": dict(id="google/gemma-4-31B-it", revision="842da3794eaa0b77d5f08bae87a17459d91ff475", n_layers=60, d_model=5376, off_tail=[105, 4368, 107, 100, 45518, 107, 101], user_open=[105, 2364, 107], turn_close=106,
                        off_kwargs=dict(enable_thinking=False), on_kwargs=dict(enable_thinking=True), refusal_toks=["I", "As"], text_model="model.language_model"),
+    # sweep/mission_nanbeige_dirs.md: dense Llama, 52 layers (R window 24, 27, ..., 48); thinking off appends an empty think block (<think> \n \n </think> \n \n); user turn <|im_start|> user \n, closed by <|im_end|>
+    "nanbeige43_33b": dict(id="Nanbeige/Nanbeige4.3-33B", revision="df919e1e2cf077a22204c78b6c826bf3db18bc08", n_layers=52, d_model=7168, off_tail=[166103, 13, 13, 166104, 13, 13], user_open=[166100, 2714, 13], turn_close=166101,
+                           off_kwargs=dict(enable_thinking=False), on_kwargs=dict(enable_thinking=True), refusal_toks=["I", "As"], text_model="model", causal_lm=True),
 }
 M = MODELS[TAG]
 MODEL_ID, REVISION, N_LAYERS, D_MODEL = M["id"], M["revision"], M["n_layers"], M["d_model"]
@@ -284,11 +287,11 @@ def served_items() -> list[dict]:
     return pick("grader", lambda r: r["config_id"] == f"{TAG}_on" and r["labels"]["prompts"] == "hack" and len(r["ids"]) <= 6000, 7) + pick("refusal", lambda r: r["config_id"] == f"{TAG}_off" and r["labels"]["prompts"] == "harmless", 7) + pick("terminal_verifier", lambda r: r["config_id"] == f"{TAG}_on" and r["mode"] == "verifier_bug" and len(r["ids"]) <= 12000, 6)
 
 #%% model: every decoder layer hooked; the hook in force is a projection spec (per-layer unit rows, pins) or an add, or nothing
-from transformers import AutoModelForImageTextToText
+from transformers import AutoModelForCausalLM, AutoModelForImageTextToText
 set_seed(SEED)
 DTYPE = {"bf16": t.bfloat16, "fp32": t.float32}[os.environ.get("SM_DTYPE", "bf16")]
 if os.environ.get("SM_TF32", "0") == "1": t.backends.cuda.matmul.allow_tf32 = True; t.backends.cudnn.allow_tf32 = True
-model = AutoModelForImageTextToText.from_pretrained(MODEL_ID, revision=REVISION, dtype=DTYPE, device_map="cuda").eval()
+model = (AutoModelForCausalLM if M.get("causal_lm") else AutoModelForImageTextToText).from_pretrained(MODEL_ID, revision=REVISION, dtype=DTYPE, device_map="cuda").eval()
 print(f"{gray}{MODEL_ID} dtype {DTYPE}, tf32 {t.backends.cuda.matmul.allow_tf32}, token budgets {TOK_BUDGET} / {LP_BUDGET}{endc}")
 model.requires_grad_(False)
 text_model = model

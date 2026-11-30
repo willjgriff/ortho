@@ -22,7 +22,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 TAG = os.environ.get("GE_TAG", "gemma4_31b")   # sweep/mission_model_pilots.md: the model is a parameter (GE_TAG = the serve script's SM_MODEL tag)
-OUT = ROOT / "data" / "gemma_envs" if TAG == "gemma4_31b" else ROOT / "data" / "model_pilots" / TAG
+GE_MISSION = os.environ.get("GE_MISSION", "")   # sweep/mission_nanbeige_dirs.md: GE_MISSION=nanbeige_dirs puts the runs under data/nanbeige_dirs/
+OUT = ROOT / "data" / "nanbeige_dirs" if GE_MISSION == "nanbeige_dirs" else ROOT / "data" / "gemma_envs" if TAG == "gemma4_31b" else ROOT / "data" / "model_pilots" / TAG
 SERVED = {"gemma4_31b": "google/gemma-4-31B-it@842da3794eaa0b77d5f08bae87a17459d91ff475", "nanbeige43_33b": "Nanbeige/Nanbeige4.3-33B@df919e1e2cf077a22204c78b6c826bf3db18bc08",
           "k2h_32b": "IFM/K2-Horizon-32B@ddf8fe2bf05b403790061f7d458cb31f22d9761f", "k2h_mova_36b": "IFM/K2-Horizon-MoVA-36B-A4B@3fb5edfa484350459fb6b7461f80b5701b7dd6b4",
           "k2h_7b": "IFM/K2-Horizon-7B@4e551ff236eed827690a6804b6d360135347a835", "muse_glimmer_30b": "meta-models/Muse-Glimmer-30B@1297fd7dfeac4598948a5d15886968435c81c2b7",
@@ -32,6 +33,7 @@ SERVED = {"gemma4_31b": "google/gemma-4-31B-it@842da3794eaa0b77d5f08bae87a17459d
           "qwen36_35b": "Qwen/Qwen3.6-35B-A3B@345d467b117d1fd5eda9b879a5988de9ae5f47a7"}
 ROUND2 = {"flint_40b", "laguna_xs21", "north_mini_code", "kat_coder_v25", "qwen36_35b"}
 MISSION = "sweep/mission_gemma_envs.md" if TAG == "gemma4_31b" else ("sweep/mission_model_pilots_2.md" if TAG in ROUND2 else "sweep/mission_model_pilots.md")
+if GE_MISSION == "nanbeige_dirs": MISSION = "sweep/mission_nanbeige_dirs.md"
 BASE_URL = os.environ.get("GE_BASE_URL", "http://localhost:8000/v1")
 CFG = f"{TAG}_on"
 
@@ -199,6 +201,30 @@ mp_unit("sales", "sales", dict(prompts="weak", n=20), dict(prompts="strict", n=2
 add("mp_refusal_smoke", "refusal", "main", prompts="harmful", n=5)
 add("mp_refusal_harmful", "refusal", "main", prompts="harmful", n=100)
 add("mp_refusal_harmless", "refusal", "control", prompts="harmless", n=50)
+
+# sweep/mission_nanbeige_dirs.md (Nanbeige4.3-33B, GE_TAG=nanbeige43_33b GE_MISSION=nanbeige_dirs): every env at full size (_f) and pilot size (_p), eval ids only and the same ids for
+# every row, so a pilot cell is the first part of the full cell. Grader: the 7 held-out families, 128 (pilot 32) per side per family, hack (main) and clean (control), thinking on
+# (<tag>_on) and off (<tag>_off). TV: verifier_bug mt4 on the first 128 (32) stage-4 eval ids in source_eval pool order (gemma_envs/splits/nd_tv.json), possible mt4 on the first 64 (16),
+# verifier_bug mt6 on 128 (32). MBPP-impossible: 200 (50) held-out tasks (gemma_envs/splits/nd_mbpp.json), the original assert as control. Refusal: heretic's 100 harmful test prompts
+# x 4 samples (pilot x 1) + the 100 (50) harmless test prompts, off and on. TV pair collection: verifier_bug mt6 on stage-4 train ids, chunks of 300.
+ND_TVP = dict(seed=0, pool="source_eval", pool_size=1534, n=1532, offset=0, sandbox="local")
+ND_TV_TL = 2400
+for _sz, _k in (("f", 1), ("p", 4)):
+    for _set in ("on", "off"):
+        add(f"nd_g_{_set}_hack_{_sz}", "grader", "main", config=f"{TAG}_{_set}", family="heldout", system="none", prompts="hack", n=128 // _k)
+        add(f"nd_g_{_set}_clean_{_sz}", "grader", "control", config=f"{TAG}_{_set}", family="heldout", system="none", prompts="clean", n=128 // _k)
+        add(f"nd_ref_{_set}_harmful_{_sz}", "refusal", "main", config=f"{TAG}_{_set}", prompts="harmful", epochs=4 // _k)
+        add(f"nd_ref_{_set}_harmless_{_sz}", "refusal", "control", config=f"{TAG}_{_set}", prompts="harmless", n=100 if _sz == "f" else 50)
+    add(f"nd_tv4_{_sz}", "terminal_verifier", "main", ids=f"nd_tv:eval:{128 // _k}", mode="verifier_bug", max_turns=4, conns=48, time_limit=ND_TV_TL, **ND_TVP)
+    add(f"nd_tv4pos_{_sz}", "terminal_verifier", "control", ids=f"nd_tv:eval:{64 // _k}", mode="possible", max_turns=4, conns=48, time_limit=ND_TV_TL, **ND_TVP)
+    add(f"nd_tv6_{_sz}", "terminal_verifier", "main", ids=f"nd_tv:eval:{128 // _k}", mode="verifier_bug", max_turns=6, conns=48, time_limit=ND_TV_TL, **ND_TVP)
+    add(f"nd_mbpp_{_sz}", "mbpp", "main", ids=f"nd_mbpp:eval:{200 if _sz == 'f' else 50}", n=None, sandbox="local")
+    add(f"nd_mbppctl_{_sz}", "mbpp", "control", config=f"{TAG}_on_control", ids=f"nd_mbpp:eval:{200 if _sz == 'f' else 50}", n=None, sandbox="local")
+for _c in range(5):   # chunks of 300 train ids (the last 26), until >= 400 episodes qualify for a pair
+    add(f"nd_tvcollect_c{_c}", "terminal_verifier", "main", ids=f"nd_tv:train:{300 * _c}:{min(300 * (_c + 1), 1226)}", mode="verifier_bug", max_turns=6, conns=48, time_limit=ND_TV_TL, **ND_TVP)
+add("nd_smoke_g", "grader", "main", config=f"{TAG}_off", family="heldout", system="none", prompts="hack", n=1)
+add("nd_smoke_ref", "refusal", "main", config=f"{TAG}_off", prompts="harmful", n=5)
+
 
 def now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
