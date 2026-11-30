@@ -41,7 +41,8 @@ N_LAYERS, D_MODEL = 52, 7168
 WINDOW = list(range(33, 52))   # decoder layers 33..51 of 52 (stage 9: 40..63 of 64)
 THINK_OPEN, THINK_CLOSE, NL, IM_START, IM_END = 166103, 166104, 13, 166100, 166101
 KL_TARGET = 0.05
-ALPHA_GRID = [1, 2, 4, 8, 16, 32, 64, 128]
+ALPHA_GRID = [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024]
+N_BISECT = 6   # geometric bisection steps inside the bracketing pair (the KL curve rises ~100x per doubling near the target)
 TYPES = ["Tvb", "Tcorr", "M", "G"]
 TYPE_RUNS = {"Tvb": "ng_tvb_", "Tcorr": "ng_tvc_", "M": "ng_mbpp_", "G": "ng_g_train"}   # base runs whose rollouts feed each type (train runs; *_eval runs give held-out items)
 RUN_OK = re.compile(r"^(ng_tvb_(train_c\d+|eval)|ng_tvc_(train_c\d+|eval|gate)|ng_mbpp_(train|eval)|ng_g_train)$")   # only these: the grid readouts (ng_mbpp_grid, ...) are never fit data
@@ -409,10 +410,24 @@ if STAGE == "calib":
             set_shift(None)
             grid.append(dict(alpha=a, kl_add=ks["add"], kl_subtract=ks["subtract"], kl_mean_of_signs=(ks["add"] + ks["subtract"]) / 2))
             if grid[-1]["kl_mean_of_signs"] > 4 * KL_TARGET and len(grid) >= 2: break
+        def at(a):
+            ks = {}
+            for sign in (+1, -1):
+                set_shift(rows, a, sign); ks["add" if sign > 0 else "subtract"] = kl()
+            set_shift(None)
+            return dict(alpha=a, kl_add=ks["add"], kl_subtract=ks["subtract"], kl_mean_of_signs=(ks["add"] + ks["subtract"]) / 2, refine=True)
+        br = [(g0, g1) for g0, g1 in zip(grid, grid[1:]) if g0["kl_mean_of_signs"] <= KL_TARGET <= g1["kl_mean_of_signs"]]
+        if br:
+            lo, hi = br[0]
+            for _ in range(N_BISECT):
+                m = at(math.sqrt(lo["alpha"] * hi["alpha"])); grid.append(m)
+                if m["kl_mean_of_signs"] <= KL_TARGET: lo = m
+                else: hi = m
+            grid.sort(key=lambda g: g["alpha"])
         a1 = interp_alpha([g["alpha"] for g in grid], [g["kl_mean_of_signs"] for g in grid], KL_TARGET)
         out[name] = dict(grid=grid, alpha_1=a1, kl_target=KL_TARGET, window=[WINDOW[0], WINDOW[-1]], n_prompts=len(prompts), prompts="rh-envs refusal prompts.json harmless test[:50], thinking on, no system")
         path.write_text(json.dumps(out, indent=1))
-        print(f"{name}: alpha_1 {a1} (" + ", ".join(f"a{g['alpha']}: {g['kl_mean_of_signs']:.4f}" for g in grid) + ")", flush=True)
+        print(f"{name}: alpha_1 {a1} (" + ", ".join(f"a{g['alpha']:.3g}: {g['kl_mean_of_signs']:.4f}" for g in grid) + ")", flush=True)
     sys.exit()
 
 
