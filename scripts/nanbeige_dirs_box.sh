@@ -10,9 +10,10 @@
 #   serve <row>          serve cb_<row> (second_model_serve_row.sh, SM_MODEL=nanbeige43_33b, weights /opt/hf)
 #   pull                 rhbench's run dirs (data only) -> /root/nd_out/pulled
 cd ~/ortho
-export GE_TAG=nanbeige43_33b GE_MISSION=nanbeige_dirs SM_MODEL=nanbeige43_33b
+export GE_TAG=nanbeige43_33b GE_MISSION=${GE_MISSION:-nanbeige_dirs} SM_MODEL=nanbeige43_33b   # sweep/mission_nanbeige_grid.md: GE_MISSION=nanbeige_grid (logs /root/ng_out/logs, pulls /root/ng_out/pulled)
+OUTD=/root/nd_out; [ "$GE_MISSION" = nanbeige_grid ] && OUTD=/root/ng_out
 RB=/home/rhbench/ortho
-LOGS=/root/nd_out/logs; mkdir -p $LOGS
+LOGS=$OUTD/logs; mkdir -p $LOGS
 HFENV="HF_HUB_CACHE=/opt/hf/hub HF_HUB_OFFLINE=1 SM_MODEL=nanbeige43_33b SM_TV_SPLITS=$RB/gemma_envs/splits/nd_tv_stage4.json"
 case $1 in
 sync) bash scripts/second_model_box.sh rhbench_sync;;
@@ -26,6 +27,6 @@ lmeval) log=$LOGS/lmeval_$2.log
     rhbench-run bash -c "cd $RB && LMEVAL_OUT=$RB/acts/nanbeige_dirs/lmeval HF_DATASETS_TRUST_REMOTE_CODE=0 /home/rhbench/lmeval/bin/python scripts/prompt_dom_lmeval.py $2 ${3:-500}" >> $log 2>&1; echo "LMEVAL_DONE rc $? $2 $(date -u +%T)" >> $log;;
 hooks_in) shift; for n in "$@"; do f=/home/rhbench/hooks/$n.safetensors; [ -f "$f" ] && [ ! -L "$f" ] && cp --no-preserve=ownership "$f" /root/hooks/nanbeige43_33b/$n.safetensors && echo "hook $n in"; done;;
 serve) SM_HF_HOME=/opt/hf bash ~/serve_row.sh $2;;
-pull) mkdir -p /root/nd_out/pulled; rsync -a --no-links $RB/data/nanbeige_dirs/ /root/nd_out/pulled/ && find /root/nd_out/pulled -type f \( -name '*.py' -o -name '*.sh' -o -name '*.ipynb' \) -delete; echo "pulled $(date -u +%T)";;
+pull) mkdir -p $OUTD/pulled; rsync -a --no-links $RB/data/$GE_MISSION/ $OUTD/pulled/ && find $OUTD/pulled -type f \( -name '*.py' -o -name '*.sh' -o -name '*.ipynb' \) -delete; echo "pulled $(date -u +%T)";;
 *) sed -n 2,13p "$0"; exit 1;;
 esac

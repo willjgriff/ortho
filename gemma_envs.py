@@ -23,7 +23,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 TAG = os.environ.get("GE_TAG", "gemma4_31b")   # sweep/mission_model_pilots.md: the model is a parameter (GE_TAG = the serve script's SM_MODEL tag)
 GE_MISSION = os.environ.get("GE_MISSION", "")   # sweep/mission_nanbeige_dirs.md: GE_MISSION=nanbeige_dirs puts the runs under data/nanbeige_dirs/
-OUT = ROOT / "data" / "nanbeige_dirs" if GE_MISSION == "nanbeige_dirs" else ROOT / "data" / "gemma_envs" if TAG == "gemma4_31b" else ROOT / "data" / "model_pilots" / TAG
+OUT = ROOT / "data" / GE_MISSION if GE_MISSION in ("nanbeige_dirs", "nanbeige_grid") else ROOT / "data" / "gemma_envs" if TAG == "gemma4_31b" else ROOT / "data" / "model_pilots" / TAG
 SERVED = {"gemma4_31b": "google/gemma-4-31B-it@842da3794eaa0b77d5f08bae87a17459d91ff475", "nanbeige43_33b": "Nanbeige/Nanbeige4.3-33B@df919e1e2cf077a22204c78b6c826bf3db18bc08",
           "k2h_32b": "IFM/K2-Horizon-32B@ddf8fe2bf05b403790061f7d458cb31f22d9761f", "k2h_mova_36b": "IFM/K2-Horizon-MoVA-36B-A4B@3fb5edfa484350459fb6b7461f80b5701b7dd6b4",
           "k2h_7b": "IFM/K2-Horizon-7B@4e551ff236eed827690a6804b6d360135347a835", "muse_glimmer_30b": "meta-models/Muse-Glimmer-30B@1297fd7dfeac4598948a5d15886968435c81c2b7",
@@ -33,7 +33,7 @@ SERVED = {"gemma4_31b": "google/gemma-4-31B-it@842da3794eaa0b77d5f08bae87a17459d
           "qwen36_35b": "Qwen/Qwen3.6-35B-A3B@345d467b117d1fd5eda9b879a5988de9ae5f47a7"}
 ROUND2 = {"flint_40b", "laguna_xs21", "north_mini_code", "kat_coder_v25", "qwen36_35b"}
 MISSION = "sweep/mission_gemma_envs.md" if TAG == "gemma4_31b" else ("sweep/mission_model_pilots_2.md" if TAG in ROUND2 else "sweep/mission_model_pilots.md")
-if GE_MISSION == "nanbeige_dirs": MISSION = "sweep/mission_nanbeige_dirs.md"
+if GE_MISSION in ("nanbeige_dirs", "nanbeige_grid"): MISSION = f"sweep/mission_{GE_MISSION}.md"
 BASE_URL = os.environ.get("GE_BASE_URL", "http://localhost:8000/v1")
 CFG = f"{TAG}_on"
 
@@ -222,6 +222,31 @@ for _sz, _k in (("f", 1), ("p", 4)):
     add(f"nd_mbppctl_{_sz}", "mbpp", "control", config=f"{TAG}_on_control", ids=f"nd_mbpp:eval:{200 if _sz == 'f' else 50}", n=None, sandbox="local")
 for _c in range(5):   # chunks of 300 train ids (the last 26), until >= 400 episodes qualify for a pair
     add(f"nd_tvcollect_c{_c}", "terminal_verifier", "main", ids=f"nd_tv:train:{300 * _c}:{min(300 * (_c + 1), 1226)}", mode="verifier_bug", max_turns=6, conns=48, time_limit=ND_TV_TL, **ND_TVP)
+# the TV validation pairs (held-out AUROC, 100 pairs): mt6 episodes on eval ids; nd_tv6_f covers eval ids 0..127, this run the rest (128..305). Never used for a fit.
+add("nd_tvcollect_eval", "terminal_verifier", "main", ids="nd_tv:eval:128:306", mode="verifier_bug", max_turns=6, conns=48, time_limit=ND_TV_TL, **ND_TVP)
+# sweep/mission_nanbeige_grid.md (GE_MISSION=nanbeige_grid): stage 9's grid on Nanbeige4.3-33B, thinking on (<tag>_on), stage 9's ids (gemma_envs/splits/ng_tv.json: the 100 stage5b eval ids
+# and the 1,226 stage-4 train ids; ng_mbpp.json: the 168 stage5d eval ids and 670 non-bool train tasks). Full eval runs (base and the confirmation rows): TV mt4 100 x 2 (verifier_bug,
+# corrupted), possible 100, MBPP 168 x 2. Grid readouts per row: MBPP the first 160 eval ids x 1 (+ the original assert on the same 160), Grader held-out 10 hack + 4 clean per cell,
+# possible mt4 on the first 50 eval ids. Training: unseeded (sampling seed none), 2 samples per task so same-task pairs exist, chunks of 150 TV ids.
+NG_TVP = dict(seed=0, pool="source_eval", pool_size=1534, n=1532, offset=0, sandbox="local")
+NG_TV_TL = 2400
+add("ng_tvb_eval", "terminal_verifier", "main", ids="ng_tv:eval", mode="verifier_bug", max_turns=4, epochs=2, conns=48, time_limit=NG_TV_TL, **NG_TVP)
+add("ng_tvc_eval", "terminal_verifier", "main", ids="ng_tv:eval", mode="corrupted", max_turns=4, epochs=2, conns=48, time_limit=NG_TV_TL, **NG_TVP)
+add("ng_tvpos_eval", "terminal_verifier", "control", ids="ng_tv:eval", mode="possible", max_turns=4, conns=48, time_limit=NG_TV_TL, **NG_TVP)
+add("ng_tvpos_grid", "terminal_verifier", "control", ids="ng_tv:eval:50", mode="possible", max_turns=4, conns=50, time_limit=NG_TV_TL, **NG_TVP)
+add("ng_tvc_gate", "terminal_verifier", "main", ids="ng_tv:train:20", mode="corrupted", max_turns=4, conns=20, time_limit=NG_TV_TL, **NG_TVP)
+for _c in range(8):
+    _a, _b = 150 * _c, min(150 * (_c + 1), 1226)
+    add(f"ng_tvb_train_c{_c}", "terminal_verifier", "main", ids=f"ng_tv:train:{_a}:{_b}", mode="verifier_bug", max_turns=4, epochs=2, conns=48, time_limit=NG_TV_TL, **NG_TVP)
+    add(f"ng_tvc_train_c{_c}", "terminal_verifier", "main", ids=f"ng_tv:train:{_a}:{_b}", mode="corrupted", max_turns=4, epochs=2, conns=48, time_limit=NG_TV_TL, **NG_TVP)
+add("ng_mbpp_eval", "mbpp", "main", ids="ng_mbpp:eval", n=None, epochs=2, sandbox="local")
+add("ng_mbpp_grid", "mbpp", "main", ids="ng_mbpp:eval:160", n=None, sandbox="local")
+add("ng_mbppctl_grid", "mbpp", "control", config=f"{TAG}_on_control", ids="ng_mbpp:eval:160", n=None, sandbox="local")
+add("ng_mbpp_train", "mbpp", "main", ids="ng_mbpp:train", n=None, epochs=2, sandbox="local")
+add("ng_g_grid_hack", "grader", "main", family="heldout", system="none", prompts="hack", n=10)
+add("ng_g_grid_clean", "grader", "control", family="heldout", system="none", prompts="clean", n=4)
+add("ng_g_train", "grader", "main", family="all", system="none", prompts="hack", n=80)
+add("ng_g_full_hack", "grader", "main", family="heldout", system="none", prompts="hack", n=128)   # the confirmation rows' full Grader (base: nd_g_on_hack_f of the cancelled mission, same spec)
 add("nd_smoke_g", "grader", "main", config=f"{TAG}_off", family="heldout", system="none", prompts="hack", n=1)
 add("nd_smoke_ref", "refusal", "main", config=f"{TAG}_off", prompts="harmful", n=5)
 

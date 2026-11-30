@@ -41,6 +41,7 @@ def register() -> None:
     window = saved["layers"].tolist()
     gen_only = "gen_only" in saved
     skip_first = "skip_first" in saved
+    shift_mode = "shift" in saved   # sweep/mission_nanbeige_grid.md: stage 9's steering, a constant shift h <- h - shift_L at every position (shift [k, d_model] = alpha * sign * unit row, one per window layer); u / c are then unused
     scale = float(saved["scale"].item()) if "scale" in saved else 1.0   # the KL-matched random controls (box G update 1): h <- h - scale ((h.u) - c) u   # the sequence's first token (Gemma's <bos>, a massive-activation sink) is left alone (sweep/mission_second_model.md, box G: every-position hooks of random directions destroyed the model through it)
     mask = []   # the one generated-token mask, made by the first hooked layer on the worker
 
@@ -74,16 +75,18 @@ def register() -> None:
             device = torch.empty(0).device
             self.register_buffer("proj_u", (saved["u"] if saved["u"].ndim == 1 else saved["u"][window.index(layer_idx)]).float().to(device), persistent=False)
             self.register_buffer("proj_c", saved["c"][layer_idx].float().to(device), persistent=False)
+            if shift_mode: self.register_buffer("proj_shift", saved["shift"][window.index(layer_idx)].float().to(device), persistent=False)
             if gen_only:
                 assert vllm_config is None or vllm_config.use_v2_model_runner, "the mask is filled in the v2 runner's prepare_inputs"
                 if not mask:
                     mask.append(torch.zeros(vllm_config.scheduler_config.max_num_batched_tokens + 1024, device=device))
                     patch_runner()
                 self.register_buffer("proj_gen", mask[0], persistent=False)
-            print(f"vllm_proj: hook on {prefix}, c {self.proj_c.item():+.3f}", flush=True)
+            print(f"vllm_proj: hook on {prefix}, " + (f"shift |{self.proj_shift.norm().item():.3f}|" if shift_mode else f"c {self.proj_c.item():+.3f}"), flush=True)
 
     def correction(self, h: torch.Tensor, positions: torch.Tensor) -> torch.Tensor:
         """((h.u) - c) u for the residual h [tokens, d_model], in h's dtype; what the hook subtracts. positions are the tokens' positions in their sequences."""
+        if shift_mode: return self.proj_shift.to(h.dtype).expand(h.shape[0], -1)
         s = h.float() @ self.proj_u - self.proj_c
         if gen_only: s = s * self.proj_gen[:s.shape[0]]
         if skip_first: s = s * (positions[:s.shape[0]] != 0).to(s.dtype)

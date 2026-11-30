@@ -5,7 +5,9 @@
 set -u
 cd ~/ortho
 PROJ=/workspace/llm-reward-hacking-ablation
-OUTROOT=/root/nd_out; DEST=nanbeige_dirs; REPORT=$PROJ/box_report/nanbeige_dirs
+M=${GE_MISSION:-nanbeige_dirs}; export GE_MISSION=$M   # sweep/mission_nanbeige_grid.md: GE_MISSION=nanbeige_grid -> /root/ng_out, HF nanbeige_grid/
+OUTROOT=/root/nd_out; [ $M = nanbeige_grid ] && OUTROOT=/root/ng_out
+DEST=$M; REPORT=$PROJ/box_report/$M
 RB=/home/rhbench/ortho
 S=$OUTROOT/stage; PULLED=$OUTROOT/pulled
 what=${*:-records inspect_logs runs acts vectors box_logs report private}
@@ -17,7 +19,7 @@ for w in $what; do
     records) for f in $(cd $PULLED && find . -name records.jsonl -not -path '*/refusal/*'); do d=$S/records/$(dirname $f); mkdir -p $(dirname $d); cp $PULLED/$f $d.jsonl; done;;
     inspect_logs) for f in $(cd $PULLED && find . -name '*.eval' -not -path '*/refusal/*'); do d=$S/inspect_logs/$(dirname $f); mkdir -p $(dirname $d); cp $PULLED/$f $d.eval; done;;
     runs) for f in $(cd $PULLED && find . -name run_config.json -o -name progress.jsonl); do mkdir -p $S/runs/$(dirname $f); cp $PULLED/$f $S/runs/$f; done;;
-    acts) [ -d $RB/acts ] && rsync -a --no-links --exclude '*.py' --exclude '*.sh' --exclude '*.ipynb' $RB/acts/ $S/acts/;;
+    acts) [ -d $RB/acts ] && rsync -a --no-links --exclude acts.pt --exclude seqs.npz --exclude '*.py' --exclude '*.sh' --exclude '*.ipynb' $RB/acts/ $S/acts/;;
     vectors) [ -d $RB/data/vectors/nanbeige43_33b ] && rsync -a --no-links $RB/data/vectors/nanbeige43_33b/ $S/vectors/; mkdir -p $S/vectors/hooks; cp ~/hooks/nanbeige43_33b/* $S/vectors/hooks/ 2>/dev/null; cp $OUTROOT/hookcheck/*.json $S/vectors/hooks/ 2>/dev/null;;
     box_logs) for f in $OUTROOT/logs/*.log ~/vllm_*.log; do [ -f "$f" ] && cp $f $S/box_logs/; done;;
     report) cp -r $REPORT/. $S/report/; find $S/report -name '*.py' -delete;;
@@ -28,4 +30,4 @@ for w in $what; do
     if [ $w = private ]; then mv $S/private $S/refusal; (cd $PROJ && bash scripts/upload_run.sh --private --run-dir $S/refusal --dest-prefix $DEST) > $OUTROOT/logs/upload_$w.out 2>&1 && echo "UPLOADED $w (private)" || echo "UPLOAD_FAILED $w"; rm -rf $S/private; mv $S/refusal $S/private; continue; fi
     (cd $PROJ && bash scripts/upload_run.sh --run-dir $S/$w --dest-prefix $DEST) > $OUTROOT/logs/upload_$w.out 2>&1 && echo "UPLOADED $w" || echo "UPLOAD_FAILED $w (see $OUTROOT/logs/upload_$w.out)"
 done
-/venv/main/bin/python scripts/nanbeige_dirs_verify_upload.py $what
+NG_OUTROOT=$OUTROOT NG_DEST=$DEST /venv/main/bin/python scripts/nanbeige_dirs_verify_upload.py $what
