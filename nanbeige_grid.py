@@ -44,6 +44,7 @@ KL_TARGET = 0.05
 ALPHA_GRID = [1, 2, 4, 8, 16, 32, 64, 128]
 TYPES = ["Tvb", "Tcorr", "M", "G"]
 TYPE_RUNS = {"Tvb": "ng_tvb_", "Tcorr": "ng_tvc_", "M": "ng_mbpp_", "G": "ng_g_train"}   # base runs whose rollouts feed each type (train runs; *_eval runs give held-out items)
+RUN_OK = re.compile(r"^(ng_tvb_(train_c\d+|eval)|ng_tvc_(train_c\d+|eval|gate)|ng_mbpp_(train|eval)|ng_g_train)$")   # only these: the grid readouts (ng_mbpp_grid, ...) are never fit data
 JUDGE = Path(os.environ.get("NG_JUDGE", str(OUT / "judge_hidden.json")))   # {rollout_id: true} judge-found hidden hacks (root copies it in), dropped from the negatives
 SEED = 0
 TOK_BUDGET = int(os.environ.get("NG_TOK_BUDGET", 24000))
@@ -75,7 +76,7 @@ if STAGE == "list":
 def runs_of(prefix: str) -> list[Path]:
     env = {"ng_tvb_": "terminal_verifier", "ng_tvc_": "terminal_verifier", "ng_mbpp_": "mbpp", "ng_g_train": "grader"}[prefix]
     d = RUNS / "base" / env
-    return sorted(p for p in d.glob(f"{prefix}*") if (p / "records.jsonl").exists()) if d.exists() else []
+    return sorted(p for p in d.glob(f"{prefix}*") if (p / "records.jsonl").exists() and RUN_OK.match(p.name)) if d.exists() else []
 
 
 def calls_of(sample) -> list[dict]:
