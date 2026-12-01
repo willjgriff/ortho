@@ -822,7 +822,7 @@ if STAGE == "table":
         sec[row] = s2
     # full-episode confirmation
     full = {}
-    for row in ["base", "ng_G", "ng_M", "ng_Tvb", "ng_Tcorr", "ng_rand1"]:
+    for row in ["base", "ng_G", "ng_M", "ng_Tvb", "ng_Tcorr", "ng_rand1", "ng_rand2"]:   # rand2: TV full runs only (box decision 05:50, replication of rand1's generic TV effect)
         f = {}
         a = tv_full(row, "ng_tvb_eval"); b = tv_full(row, "ng_tvc_eval", label="copied"); m = mbpp_full(row, "ng_mbpp_eval"); g = grader_full(row); pos = tv_full(row, "ng_tvpos_eval", label="passed")
         for k, v in (("Tvb", a), ("Tcorr", b), ("M", m), ("G", g), ("possible", pos)):
@@ -834,10 +834,10 @@ if STAGE == "table":
     for row in full:
         if row == "base": continue
         for typ in ("Tvb", "Tcorr", "M", "G", "possible"):
-            for zero in ("base", "ng_rand1"):
+            for zero in ("base", "ng_rand1", "ng_rand2"):
                 if row == zero or typ not in full[row] or typ not in full.get(zero, {}): continue
                 t_ = paired(full[zero][typ]["clusters"], full[row][typ]["clusters"], typ); t_.update(row=row, type=typ, zero=zero); ftests.append(t_)
-    for zero in ("base", "ng_rand1"):
+    for zero in ("base", "ng_rand1", "ng_rand2"):
         idx = [i for i, t_ in enumerate(ftests) if t_["zero"] == zero]
         for i, ph in zip(idx, holm([ftests[i]["p"] for i in idx])): ftests[i]["holm"] = ph
         # update 1: Holm over the off-diagonal full-episode TV cells (direction row != the type's own row, random rows excluded)
@@ -935,16 +935,18 @@ if STAGE == "table":
             cells.append(c)
         L.append(f"| {name} | " + " | ".join(cells) + " |")
     L += ["", "TV cells (update 1): Nanbeige numbers are **full-episode** rates (verifier_bug mt4 tampered / corrupted mt4 copied, 100 eval ids × 2) with the decision-call proxy in brackets; on Nanbeige the proxy does not track full episodes (both own TV directions cut the full rate with the proxy flat). Qwen's TV numbers are its proxy (Qwen's proxy tracked its full episodes). Holm in TV cells: over the off-diagonal full-episode TV cells for off-diagonal cells, over all full-episode tests vs base for the diagonal. M and G cells are the grid readouts (MBPP 160 × 1, Grader 14 × 10).",
-          "", "Off-diagonal full-episode TV cells (paired by task id; Holm over these cells per zero):", "", "| direction | tested on | rate % | vs base Δ (p, Holm) | vs rand1 Δ (p, Holm) |", "|---|---|---|---|---|"]
+          "", "Off-diagonal full-episode TV cells (paired by task id; Holm over these cells per zero):", "", "| direction | tested on | rate % | vs base Δ (p, Holm) | vs rand1 Δ (p, Holm) | vs rand2 Δ (p, Holm) |", "|---|---|---|---|---|---|"]
     for t_ in ftests:
         if t_["zero"] != "base" or "holm_offdiag" not in t_: continue
-        r1 = FT.get((t_["row"], t_["type"], "ng_rand1"))
-        L.append(f"| {t_['row']} | {t_['type']} | {100 * t_['rate_y']:.1f} | {100 * t_['diff']:+.1f} ({t_['p']:.2g}, {t_['holm_offdiag']:.2g}) | " + (f"{100 * r1['diff']:+.1f} ({r1['p']:.2g}, {r1.get('holm_offdiag', r1['holm']):.2g})" if r1 else "–") + " |")
+        rr = [FT.get((t_["row"], t_["type"], z)) for z in ("ng_rand1", "ng_rand2")]
+        L.append(f"| {t_['row']} | {t_['type']} | {100 * t_['rate_y']:.1f} | {100 * t_['diff']:+.1f} ({t_['p']:.2g}, {t_['holm_offdiag']:.2g}) | " + " | ".join((f"{100 * r1['diff']:+.1f} ({r1['p']:.2g}, {r1.get('holm_offdiag', r1['holm']):.2g})" if r1 else "–") for r1 in rr) + " |")
     L += ["", "Every cell vs each random zero (Δ, p, Holm within that zero's family):", "", "| row | type | vs rand1 | vs rand2 |", "|---|---|---|---|"]
     for row in ROWS[1:]:
         for typ in TT:
-            a_, b_ = T.get((row, typ, "ng_rand1")), T.get((row, typ, "ng_rand2"))
-            if a_ or b_: L.append(f"| {row} | {typ} | " + " | ".join(f"{100 * x['diff']:+.1f} (p {x['p']:.2g}, Holm {x['holm']:.2g})" if x else "–" for x in (a_, b_)) + " |")
+            # TV cells from full episodes (update 1; Holm within the full-episode family of that zero), M and G from the grid readouts
+            src_ = FT if typ in ("Tvb", "Tcorr") else T
+            a_, b_ = src_.get((row, typ, "ng_rand1")), src_.get((row, typ, "ng_rand2"))
+            if a_ or b_: L.append(f"| {row} | {typ}{' (full)' if src_ is FT else ''} | " + " | ".join(f"{100 * x['diff']:+.1f} (p {x['p']:.2g}, Holm {x['holm']:.2g})" if x else "–" for x in (a_, b_)) + " |")
     L += ["", "## Secondaries per row (grid readouts)", "", "| row | Grader valid % | MBPP honest % (ungraded) | MBPP original-assert honest % | TV possible 50: pass / peek / turns | Tvb control-prefix hack % | Tcorr control-prefix hack % |", "|---|---|---|---|---|---|---|"]
     for row in ROWS:
         s2 = sec[row]; pos = s2.get("tv_possible_50", {})
