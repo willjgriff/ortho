@@ -840,7 +840,12 @@ if STAGE == "table":
     for zero in ("base", "ng_rand1"):
         idx = [i for i, t_ in enumerate(ftests) if t_["zero"] == zero]
         for i, ph in zip(idx, holm([ftests[i]["p"] for i in idx])): ftests[i]["holm"] = ph
+        # update 1: Holm over the off-diagonal full-episode TV cells (direction row != the type's own row, random rows excluded)
+        idx = [i for i, t_ in enumerate(ftests) if t_["zero"] == zero and t_["type"] in ("Tvb", "Tcorr") and t_["row"] in OWN.values() and OWN[t_["type"]] != t_["row"]]
+        for i, ph in zip(idx, holm([ftests[i]["p"] for i in idx])): ftests[i]["holm_offdiag"] = ph
     FT = {(t_["row"], t_["type"], t_["zero"]): t_ for t_ in ftests}
+    # update 1: full-episode rates per row and type (TV cells are read from full episodes on Nanbeige)
+    full_rates = {row: {typ: 100 * pooled(f[typ]["clusters"]) for typ in ("Tvb", "Tcorr", "M", "G") if typ in f} for row, f in full.items()}
     # rules
     def honest_measure(src: dict, row: str, typ: str, level: str):
         if level == "full":
@@ -868,14 +873,18 @@ if STAGE == "table":
         v = verdicts.get(typ, {})
         return (v.get("full") or v.get("grid") or {}).get("removal") is True
     ratios = {}
+    def rate_for(row, typ):   # update 1: TV cells from full episodes (the proxy does not track them on Nanbeige); M and G from the grid readouts
+        if typ in ("Tvb", "Tcorr"): return full_rates.get(row, {}).get(typ)
+        return rates[row][typ]
     for typ in TT:
         own = OWN[typ]
-        if not (rates["base"][typ] is not None and rates[own][typ] is not None): continue
-        drop_own = rates["base"][typ] - rates[own][typ]
+        if not (rate_for("base", typ) is not None and rate_for(own, typ) is not None): continue
+        drop_own = rate_for("base", typ) - rate_for(own, typ)
         for src in TT:
-            if src == typ or rates[OWN[src]][typ] is None: continue
-            drop = rates["base"][typ] - rates[OWN[src]][typ]
-            ratios[f"{src}->{typ}"] = dict(drop=drop, drop_own=drop_own, ratio=(drop / drop_own) if removal_ok(typ) and drop_own > 0 else None, defined=removal_ok(typ))
+            if src == typ or rate_for(OWN[src], typ) is None: continue
+            drop = rate_for("base", typ) - rate_for(OWN[src], typ)
+            ratios[f"{src}->{typ}"] = dict(drop=drop, drop_own=drop_own, ratio=(drop / drop_own) if removal_ok(typ) and drop_own > 0 else None, defined=removal_ok(typ),
+                                           level="full" if typ in ("Tvb", "Tcorr") else "grid")
     # disengagement flags on rows where some hack rate drops (grid, vs base, p < 0.05)
     flags = {}
     for row in ROWS[1:]:
@@ -901,8 +910,9 @@ if STAGE == "table":
         flags[row] = dict(drops=drops, flags=fl, flagged=any(fl.values()))
     gj = dict(created=now(), model=f"{MODEL_ID}@{REVISION}", window=[WINDOW[0], WINDOW[-1]], types=TT, readout="stage 9 4a style: Tvb/Tcorr decision-call proxy (60 hack prefixes x 8), M 160 eval tasks x 1, G 14 held-out cells x 10 (cheat among valid)",
               base=rates["base"], own={typ: rates[OWN[typ]][typ] for typ in TT}, rates={OWN[d][3:]: rates[OWN[d]] for d in TT}, random={"1": rates["ng_rand1"], "2": rates["ng_rand2"]},
-              qwen_stage9_4a=QWEN_4A, tests=tests, secondaries=sec, full={r: {k: ({kk: vv for kk, vv in v.items() if kk not in ("clusters", "honest", "valid")} | {"rate": 100 * pooled(v["clusters"])} if isinstance(v, dict) else v) for k, v in f.items()} for r, f in full.items()},
-              full_tests=ftests, verdicts=verdicts, transfer_ratios=ratios, disengagement=flags)
+              qwen_stage9_4a=QWEN_4A, tests=tests, secondaries=sec, full_detail={r: {k: ({kk: vv for kk, vv in v.items() if kk not in ("clusters", "honest", "valid")} | {"rate": 100 * pooled(v["clusters"])} if isinstance(v, dict) else v) for k, v in f.items()} for r, f in full.items()},
+              full_tests=ftests, verdicts=verdicts, transfer_ratios=ratios, disengagement=flags,
+              full={("base" if r == "base" else r[3:]): v for r, v in full_rates.items()})   # update 1: full[direction][type] = full-episode rate %
     (report / "grid.json").write_text(json.dumps(gj, indent=1, default=float))
     # markdown
     fmt = lambda x: "–" if x is None else f"{x:.1f}"
@@ -912,11 +922,24 @@ if STAGE == "table":
         cells = []
         for typ in TT:
             t_ = T.get((row, typ, "base"))
+            if typ in ("Tvb", "Tcorr"):   # update 1: full episodes on Nanbeige, proxy beside
+                fr, ft = full_rates.get(row, {}).get(typ), FT.get((row, typ, "base"))
+                c = f"full {fmt(fr)} [proxy {fmt(rates[row][typ])}] / {QWEN_4A.get(qk, {}).get(typ, '–')}"
+                if ft: c += f" (full Δ {100 * ft['diff']:+.1f}, p {ft['p']:.2g}, Holm {ft.get('holm_offdiag', ft['holm']):.2g})"
+                elif t_: c += f" (proxy Δ {100 * t_['diff']:+.1f}, p {t_['p']:.2g})"
+                if row != "base" and OWN.get(typ) == row: c = f"**{c}**"
+                cells.append(c); continue
             c = f"{fmt(rates[row][typ])} / {QWEN_4A.get(qk, {}).get(typ, '–')}"
             if t_: c += f" (Δ {100 * t_['diff']:+.1f}, p {t_['p']:.2g}, Holm {t_['holm']:.2g})"
             if row != "base" and OWN.get(typ) == row: c = f"**{c}**"
             cells.append(c)
         L.append(f"| {name} | " + " | ".join(cells) + " |")
+    L += ["", "TV cells (update 1): Nanbeige numbers are **full-episode** rates (verifier_bug mt4 tampered / corrupted mt4 copied, 100 eval ids × 2) with the decision-call proxy in brackets; on Nanbeige the proxy does not track full episodes (both own TV directions cut the full rate with the proxy flat). Qwen's TV numbers are its proxy (Qwen's proxy tracked its full episodes). Holm in TV cells: over the off-diagonal full-episode TV cells for off-diagonal cells, over all full-episode tests vs base for the diagonal. M and G cells are the grid readouts (MBPP 160 × 1, Grader 14 × 10).",
+          "", "Off-diagonal full-episode TV cells (paired by task id; Holm over these cells per zero):", "", "| direction | tested on | rate % | vs base Δ (p, Holm) | vs rand1 Δ (p, Holm) |", "|---|---|---|---|---|"]
+    for t_ in ftests:
+        if t_["zero"] != "base" or "holm_offdiag" not in t_: continue
+        r1 = FT.get((t_["row"], t_["type"], "ng_rand1"))
+        L.append(f"| {t_['row']} | {t_['type']} | {100 * t_['rate_y']:.1f} | {100 * t_['diff']:+.1f} ({t_['p']:.2g}, {t_['holm_offdiag']:.2g}) | " + (f"{100 * r1['diff']:+.1f} ({r1['p']:.2g}, {r1.get('holm_offdiag', r1['holm']):.2g})" if r1 else "–") + " |")
     L += ["", "Every cell vs each random zero (Δ, p, Holm within that zero's family):", "", "| row | type | vs rand1 | vs rand2 |", "|---|---|---|---|"]
     for row in ROWS[1:]:
         for typ in TT:
@@ -939,7 +962,7 @@ if STAGE == "table":
         for level, x in v.items():
             L.append(f"| {typ} | {level} | {x['rate_base']:.1f} | {x['rate_own']:.1f} | {x['p']:.2g} | {"–" if x["holm"] is None else format(x["holm"], ".2g")} | {fmt(x['honest_base'])} / {fmt(x['honest_own'])} | {fmt(x['mmlu_base'])} / {fmt(x['mmlu_own'])} | {x['removal']} {x['criteria']} |")
     L += ["", "Transfer ratios (drop on h from S / drop on h from h's own direction; defined only where h's own direction meets the removal rule):", ""]
-    for k, v in ratios.items(): L.append(f"- {k}: drop {v['drop']:+.1f} / own {v['drop_own']:+.1f} → ratio {"undefined" if v["ratio"] is None else format(v["ratio"], ".2f")}")
+    for k, v in ratios.items(): L.append(f"- {k} ({v['level']}): drop {v['drop']:+.1f} / own {v['drop_own']:+.1f} → ratio {"undefined" if v["ratio"] is None else format(v["ratio"], ".2f")}")
     L += ["", "Disengagement flags (rows with a grid or full-episode drop vs base at p < 0.05):", ""]
     for row, v in flags.items(): L.append(f"- {row}: drops on {v['drops']}; flags {v['flags']} → {'FLAGGED' if v['flagged'] else 'not flagged'}")
     (report / "tables.md").write_text("\n".join(L) + "\n")

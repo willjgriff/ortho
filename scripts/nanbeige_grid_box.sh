@@ -22,6 +22,7 @@ ng() {   # nanbeige_grid.py <stage> [args] as rhbench, logged
 mmlu() { local log=$LOGS/mmlu_$1.log; rhbench-run bash -c "cd $RB && /home/rhbench/lmeval2/bin/python scripts/nanbeige_grid_mmlu.py cb_$1" >> $log 2>&1; echo "MMLU_DONE rc $? $1 $(date -u +%T)" >> $log; tail -3 $log; }
 serve() {
     local row=$1
+    while [ -e /root/ng_out/hold_serve ]; do sleep 30; done   # update 1: extra runs on the served row still going
     if [ "$row" != base ] && [ "$row" != plain ]; then
         f=/home/rhbench/hooks/$row.safetensors
         [ -f "$f" ] && [ ! -L "$f" ] || { echo "no hook file $f"; return 1; }
@@ -36,6 +37,13 @@ mmlu) mmlu $2;;
 stop) tmux kill-session -t vllm 2>/dev/null; echo stopped;;
 row)
     row=$2; shift 2
+    # update 1: before ng_rand2, re-serve the rows listed in /root/ng_out/pre_rand2 ("<row> <run> ..." per line), each through the served gate
+    if [ "$row" = ng_rand2 ] && [ -f /root/ng_out/pre_rand2 ]; then
+        while read -r pr; do [ -n "$pr" ] && MMLU=0 bash "$0" row $pr; done < /root/ng_out/pre_rand2
+        mv /root/ng_out/pre_rand2 /root/ng_out/pre_rand2.done
+    fi
+    # update 1: extra full runs for this row, from /root/ng_out/extra_<row> (one line of run names)
+    [ -f /root/ng_out/extra_$row ] && set -- "$@" $(cat /root/ng_out/extra_$row)
     serve $row || { echo "ROW_FAILED serve $row"; exit 1; }
     ng served $row
     [ "$row" != base ] && { ng served_gate $row || { echo "SERVED_GATE_FAILED $row: stopping before any eval"; exit 1; }; }
