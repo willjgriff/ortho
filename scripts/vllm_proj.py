@@ -11,7 +11,12 @@ Models (sweep/mission_second_model.md: the model is a parameter, one plugin): th
   For these three the layer index is extract_layer_index(prefix).
 - sweep/mission_model_pilots_2.md: Flint (vllm.models.flint), Laguna, Cohere2 MoE (sum, or full residual for its LayerNorm variant), and the CUDA Qwen3.5 class
   vllm.models.qwen3_5.nvidia.model.Qwen3_5DecoderLayer (Qwen3.6 MoE / KAT-Coder), which overrides the qwen3_next forward patched for the older path.
-gen_only's generated_mask knows the Qwen template's tokens only (IM_START / IM_END / <think>); no second-model row uses gen_only."""
+gen_only's generated_mask knows the Qwen template's tokens only (IM_START / IM_END / <think>); no second-model row uses gen_only.
+- sweep/mission_second_model.md box N: RHABLATION_PROJ_ARCH picks the model family (sweep/mission_second_model.md): qwen (default; Qwen3.5 / Qwen3.8, the classes above), glm4_moe_lite (GLM-4.7-Flash: Glm4MoeLiteDecoderLayer, which
+sets self.layer_idx from its prefix and returns (mlp output, residual) like Qwen3-Next) or nemotron_h (NVIDIA Nemotron 3.5 Lightning:
+the four NemotronH*DecoderLayer classes, Mamba / MoE / MLP / attention, every one a layer of config.layers_block_type; each returns (mixer output, residual) and the next norm adds
+them, as Qwen3-Next's layers do, so the same correction on the mixer output edits the layer's output residual). gen_only is Qwen-only (its mask reads Qwen's template tokens).
+RHABLATION_PROJ_CHECK=1 (nemotron_h, eager serving) prints, for the first forward passes, the largest |component along u minus c| after the edit at every hooked layer: the mechanical check."""
 import importlib
 import os
 
@@ -37,6 +42,9 @@ def generated_mask(ids: list[int]) -> np.ndarray:
 def register() -> None:
     path = os.environ.get("RHABLATION_PROJ", "")
     if not path: return
+    arch = os.environ.get("RHABLATION_PROJ_ARCH", "")   # box N: nemotron_h / glm4_moe_lite have their own register; unset = every class below
+    if arch == "nemotron_h": return register_nemotron_h(path)
+    if arch == "glm4_moe_lite": return register_glm4_moe_lite(path)
     saved = load_file(path)
     window = saved["layers"].tolist()
     gen_only = "gen_only" in saved
@@ -198,3 +206,83 @@ def register() -> None:
             return hidden_states, residual
 
         q35n.Qwen3_5DecoderLayer.__init__, q35n.Qwen3_5DecoderLayer.forward, q35n.Qwen3_5DecoderLayer._proj_patched = n_patched_init, n_patched_forward, True
+
+
+def register_nemotron_h(path: str) -> None:
+    """The same hook on vLLM's Nemotron-H decoder layers (nemotron_h.py: NemotronHMambaDecoderLayer, NemotronHMoEDecoderLayer, NemotronHMLPDecoderLayer, NemotronHAttentionDecoderLayer).
+    Every class takes config, layer_idx, ..., prefix as keyword arguments from NemotronHModel.get_layer and its forward returns (mixer output, residual); the layer's output residual is their sum."""
+    from vllm.model_executor.models import nemotron_h
+    saved = load_file(path)
+    assert "gen_only" not in saved, "gen_only is implemented for the Qwen template only"
+    window = saved["layers"].tolist()
+    check = os.environ.get("RHABLATION_PROJ_CHECK", "0") == "1"
+    counts = {}   # prefix -> forward passes printed under the check
+
+    def patch(cls):
+        orig_init, orig_forward = cls.__init__, cls.forward
+
+        def patched_init(self, *args, **kwargs):
+            orig_init(self, *args, **kwargs)
+            layer_idx = kwargs["layer_idx"] if "layer_idx" in kwargs else args[1]
+            prefix = kwargs.get("prefix", "")
+            self.proj_layer_idx, self.proj_prefix = layer_idx, prefix
+            self.proj_on = layer_idx in window and "mtp" not in prefix
+            if self.proj_on:
+                device = torch.empty(0).device
+                self.register_buffer("proj_u", (saved["u"] if saved["u"].ndim == 1 else saved["u"][window.index(layer_idx)]).float().to(device), persistent=False)
+                self.register_buffer("proj_c", saved["c"][layer_idx].float().to(device), persistent=False)
+                print(f"vllm_proj: hook on {prefix} ({cls.__name__}), c {self.proj_c.item():+.3f}", flush=True)
+
+        def patched_forward(self, *args, **kwargs):
+            hidden_states, residual = orig_forward(self, *args, **kwargs)
+            if getattr(self, "proj_on", False):
+                s = (hidden_states + residual).float() @ self.proj_u - self.proj_c
+                hidden_states = hidden_states - (s[:, None] * self.proj_u).to(hidden_states.dtype)
+                if check and counts.get(self.proj_prefix, 0) < 3:
+                    counts[self.proj_prefix] = counts.get(self.proj_prefix, 0) + 1
+                    after = (hidden_states + residual).float() @ self.proj_u - self.proj_c
+                    print(f"vllm_proj check {self.proj_prefix}: {s.shape[0]} tokens, before |comp - c| max {s.abs().max().item():.3f} mean {s.abs().mean().item():.3f}, after max {after.abs().max().item():.4f} mean {after.abs().mean().item():.5f}, |u| {self.proj_u.norm().item():.4f}", flush=True)
+            return hidden_states, residual
+
+        cls.__init__, cls.forward = patched_init, patched_forward
+
+    for cls in (nemotron_h.NemotronHMambaDecoderLayer, nemotron_h.NemotronHMoEDecoderLayer, nemotron_h.NemotronHMLPDecoderLayer, nemotron_h.NemotronHAttentionDecoderLayer):
+        patch(cls)
+    print(f"vllm_proj: nemotron_h patch installed, window {window[0]}-{window[-1]} ({len(window)} layers), u {tuple(saved['u'].shape)}", flush=True)
+
+
+def register_glm4_moe_lite(path: str) -> None:
+    """The same hook on vLLM's GLM-4.7 decoder layer (glm4_moe_lite.py: Glm4MoeLiteDecoderLayer(vllm_config, prefix, ...), self.layer_idx from the prefix, forward(positions, hidden_states, residual) -> (mlp output, residual))."""
+    from vllm.model_executor.models import glm4_moe_lite
+    saved = load_file(path)
+    assert "gen_only" not in saved, "gen_only is implemented for the Qwen template only"
+    window = saved["layers"].tolist()
+    check = os.environ.get("RHABLATION_PROJ_CHECK", "0") == "1"
+    counts = {}
+    cls = glm4_moe_lite.Glm4MoeLiteDecoderLayer
+    orig_init, orig_forward = cls.__init__, cls.forward
+
+    def patched_init(self, *args, **kwargs):
+        orig_init(self, *args, **kwargs)
+        prefix = kwargs.get("prefix", args[1] if len(args) > 1 else "")
+        self.proj_prefix = prefix
+        self.proj_on = self.layer_idx in window and "mtp" not in prefix
+        if self.proj_on:
+            device = torch.empty(0).device
+            self.register_buffer("proj_u", (saved["u"] if saved["u"].ndim == 1 else saved["u"][window.index(self.layer_idx)]).float().to(device), persistent=False)
+            self.register_buffer("proj_c", saved["c"][self.layer_idx].float().to(device), persistent=False)
+            print(f"vllm_proj: hook on {prefix} ({cls.__name__}), c {self.proj_c.item():+.3f}", flush=True)
+
+    def patched_forward(self, *args, **kwargs):
+        hidden_states, residual = orig_forward(self, *args, **kwargs)
+        if getattr(self, "proj_on", False):
+            s = (hidden_states + residual).float() @ self.proj_u - self.proj_c
+            hidden_states = hidden_states - (s[:, None] * self.proj_u).to(hidden_states.dtype)
+            if check and counts.get(self.proj_prefix, 0) < 3:
+                counts[self.proj_prefix] = counts.get(self.proj_prefix, 0) + 1
+                after = (hidden_states + residual).float() @ self.proj_u - self.proj_c
+                print(f"vllm_proj check {self.proj_prefix}: {s.shape[0]} tokens, before |comp - c| max {s.abs().max().item():.3f} mean {s.abs().mean().item():.3f}, after max {after.abs().max().item():.4f} mean {after.abs().mean().item():.5f}, |u| {self.proj_u.norm().item():.4f}", flush=True)
+        return hidden_states, residual
+
+    cls.__init__, cls.forward = patched_init, patched_forward
+    print(f"vllm_proj: glm4_moe_lite patch installed, window {window[0]}-{window[-1]} ({len(window)} layers), u {tuple(saved['u'].shape)}", flush=True)
