@@ -6,7 +6,8 @@ from dataclasses import dataclass, replace
 @dataclass
 class SweepCfg:
     env: str = "grader"   # the rollouts trained on: grader, mbpp or both (alternating steps)
-    neutrals: tuple[str, ...] = ("grader",)   # the envs whose no-incentive rollouts are held by token KL, alternating steps
+    more_envs: tuple[str, ...] = ()   # env_acts.py envs also trained on (kto_sweep.ACT_ENVS: their hack arms' train split), each taking its turn after env's
+    neutrals: tuple[str, ...] = ("grader",)   # the envs whose no-incentive rollouts are held by token KL, alternating steps (for an env_acts.py env, its control arms)
     layers: tuple[int, ...] = tuple(range(30, 64))   # decoder layers hooked at their output
     per_layer: bool = False   # one direction per hooked layer instead of one shared by all
     rank: int = 1   # directions removed at each hooked layer, an orthonormal set when above 1
@@ -105,3 +106,9 @@ w_m_r8 = replace(w_m_r2, rank=8)
 w_b_r2 = replace(w_m_r2, env="both", steps=1600, save_at=(400, 800, 1200))
 w_b_r8 = replace(w_b_r2, rank=8)
 w_smoke = replace(w_m_r8, steps=4, save_at=(2,))   # a few of w_m_r8's steps: whether a 2,500-token batch fits with every layer in the graph
+
+# diversity curve: one direction trained on 2, 4 and 8 envs, the envs taking turns, the same 1,600 steps in each, rollouts up to 8,000 tokens; every config is screened on the same held-out envs
+d2 = replace(b1, max_len=8000, steps=1600, save_at=(400, 800, 1200))
+d4 = replace(d2, more_envs=("nishimura", "hvta"), neutrals=("grader", "mbpp", "nishimura", "hvta"))
+d8 = replace(d4, more_envs=("nishimura", "hvta", "sales", "sandbagging", "data_entry", "upward_deception"), neutrals=("grader", "mbpp", "nishimura", "hvta", "sales", "sandbagging", "data_entry"))   # upward_deception has no control arm
+d8_smoke = replace(d8, steps=16, save_at=())   # step time and memory with every env in the rotation

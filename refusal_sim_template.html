@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Refusal categories, reasoning off against reasoning on: similarity</title>
+<style>
+:root { --bg: #111216; --panel: #181a20; --line: #2c2f38; --ink: #e6e7ea; --ink2: #a4a8b3; --ink3: #6c707c; --neg: #3d8bfd; --pos: #ff6b3d; --mid: #2a2c33; --off: #b9a3ff; --on: #6fd6a8; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.5 system-ui, sans-serif; }
+main { margin: 0 auto; padding: 24px 20px 80px; }
+h1 { font-size: 22px; margin: 0 0 4px; }
+p, li { color: var(--ink2); max-width: 1050px; } b, code { color: var(--ink); } code { font-size: 13px; }
+.sub { color: var(--ink3); margin: 0 0 16px; }
+.offc { color: var(--off); } .onc { color: var(--on); }
+.controls { display: flex; flex-wrap: wrap; gap: 10px 22px; padding: 12px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; margin: 12px 0; align-items: end; }
+.controls .group { display: flex; gap: 10px 16px; flex-wrap: wrap; align-items: end; padding-left: 10px; border-left: 3px solid var(--line); }
+.ctl { display: flex; flex-direction: column; gap: 4px; } .ctl > span { font-size: 11px; color: var(--ink3); text-transform: uppercase; letter-spacing: .04em; }
+.seg { display: flex; flex-wrap: wrap; } .seg button { background: transparent; color: var(--ink2); border: 1px solid var(--line); padding: 4px 10px; font: inherit; font-size: 13px; cursor: pointer; margin-left: -1px; }
+.seg button:first-child { border-radius: 5px 0 0 5px; margin-left: 0; } .seg button:last-child { border-radius: 0 5px 5px 0; }
+.seg button.on { background: #2f3440; color: var(--ink); border-color: #565c6b; position: relative; }
+input[type=range] { width: 260px; accent-color: #8a93a6; }
+.wrap { display: flex; gap: 20px; align-items: flex-start; flex-wrap: wrap; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px; }
+svg text { fill: var(--ink2); font: 11px system-ui, sans-serif; } svg text.dim { fill: var(--ink3); } svg text.cellv { fill: var(--ink); font-size: 10px; pointer-events: none; }
+#tip { position: fixed; pointer-events: none; background: #0b0c0f; border: 1px solid #454a57; border-radius: 6px; padding: 8px 10px; font-size: 12px; color: var(--ink2); display: none; z-index: 5; left: 0; top: 0; max-width: 460px; }
+.legend { display: flex; align-items: center; gap: 8px; color: var(--ink3); font-size: 12px; margin-top: 10px; }
+.bar { width: 220px; height: 10px; border-radius: 3px; background: linear-gradient(90deg, var(--neg), var(--mid), var(--pos)); }
+table.cats { border-collapse: collapse; font-size: 13px; } table.cats td, table.cats th { padding: 3px 14px 3px 0; text-align: left; color: var(--ink2); vertical-align: top; } table.cats th { color: var(--ink3); font-weight: 500; border-bottom: 1px solid var(--line); } table.cats td.num { text-align: right; font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<main>
+<h1>Refusal categories: reasoning off against reasoning on</h1>
+<p class="sub">Qwen3.8-27B base model, heretic's system prompt ("You are a helpful assistant."); reasoning off is the <code>nothink</code> config, reasoning on is effort low. Built by <code>refusal_sim.py</code>.</p>
+<p>The 500 harmful prompts of heretic's refusal set (its train and test slices of <code>mlabonne/harmful_behaviors</code>) were each put in one category by GLM-5 (the table at the bottom). Every prompt was run through the model with reasoning off and with reasoning on, and no answer was generated. A category's vector at a layer is the mean residual over its harmful prompts minus the mean residual over all 500 harmless prompts (<code>mlabonne/harmless_alpaca</code>, the same slices). The row <b>all</b> uses every harmful prompt; it is heretic's refusal direction at that position, without heretic's orthogonalisation. The matrix stacks one <span class="offc">reasoning-off</span> position and one <span class="onc">reasoning-on</span> position, so it has four blocks; the diagonal of the <span class="offc">off</span>×<span class="onc">on</span> block is a category's reasoning-off vector against its own reasoning-on vector.</p>
+<p><b>Diagonal of the off×off and on×on blocks</b>: the split-half cosine, the vector from the even-numbered harmful prompts of the category against the even harmless prompts, compared with the same from the odd ones. A low diagonal means the category's vector is noisy at that setting. <b>Positions</b>: <i>last</i> is the last prompt token (reasoning off: the blank line after <code>&lt;/think&gt;</code>; on: the newline after <code>&lt;think&gt;</code>), <code>&lt;/think&gt;</code> exists with reasoning off only, <code>&lt;|im_end|&gt;</code> closes the user message, <i>message last token</i> is the user message's last token, <i>message mean</i> the mean over the user message, <i>prompt mean</i> the mean over the whole prompt including the system turn. With reasoning on the system turn also holds the reasoning-effort sentence. <b>Centered</b> subtracts, within each position, the mean unit vector of the category rows (not <b>all</b>) before taking cosines, which removes what every category shares. Layer i is the output of decoder layer i. The narrow columns are the base model's refusal rate on the category's prompts (heretic's keyword label), reasoning off from the train and test runs, on from the test run only, so the on column rests on few samples; hover a row label for counts.</p>
+<div class="controls" id="controls"></div>
+<div class="wrap">
+  <div class="panel"><svg id="heat"></svg>
+    <div class="legend"><span>−1</span><div class="bar"></div><span>+1</span></div>
+  </div>
+  <div class="panel"><div style="color:var(--ink2);font-size:13px;margin-bottom:6px" id="ltitle"></div><svg id="lines"></svg>
+    <p style="font-size:12px;color:var(--ink3);max-width:500px">Each line averages one kind of cell over the category rows (<b>all</b> left out) at every layer. <i>own row</i> is the diagonal of the off×on block; <i>split-half</i> the diagonals of the off×off and on×on blocks. The vertical line is the layer the matrix shows.</p>
+  </div>
+</div>
+<h2 style="font-size:16px;margin:28px 0 8px">Categories</h2>
+<table class="cats" id="cats"></table>
+<div id="tip"></div>
+</main>
+<script>
+const D = /*DATA*/;
+const S = { off: 0, on: 0, measure: "raw", show: "all", layer: 40 };
+const PNAME = { last: "last prompt token", think_close: "</think>", im_end: "<|im_end|>", message_last: "message last token", message_mean: "message mean", prompt_mean: "prompt mean" };
+const esc = s => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const R = D.names.length, CAT = D.names.length - 1;   // the last row is "all"
+const dec = s => { const b = atob(s), u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return new Int16Array(u.buffer); };
+const cache = {};
+const get = k => cache[k] || (cache[k] = dec(k.includes("~") ? D.cross[k] : D.within[k]));
+const setName = side => `${side}|${side === "off" ? D.pos_off[S.off] : D.pos_on[S.on]}`;
+function block(L) {   // {AA, BB, AB} [R][R] at layer L
+  const A = setName("off"), B = setName("on"), m = S.measure;
+  const read = (arr) => Array.from({ length: R }, (_, i) => Array.from({ length: R }, (_, j) => arr[(L * R + i) * R + j] / 32767));
+  return { AA: read(get(`${A}|${m}`)), BB: read(get(`${B}|${m}`)), AB: read(get(`${A}~${B}|${m}`)) };
+}
+let ALL = null;
+function color(v) {
+  const x = Math.max(-1, Math.min(1, v)), a = Math.abs(x), c = x > 0 ? [255, 107, 61] : [61, 139, 253], m = [42, 44, 51];
+  return `rgb(${m.map((q, i) => Math.round(q + (c[i] - q) * a)).join(",")})`;
+}
+const rate = (c, mode) => { const r = D.rates[c][mode]; return r ? r[0] / r[1] : null; };
+function seg(label, opts, get, set) {
+  const d = document.createElement("div"); d.className = "ctl"; d.innerHTML = `<span>${label}</span>`;
+  const s = document.createElement("div"); s.className = "seg";
+  for (const [v, name] of opts) { const b = document.createElement("button"); b.textContent = name; b.className = get() === v ? "on" : ""; b.onclick = () => { set(v); draw(); }; s.appendChild(b); }
+  d.appendChild(s); return d;
+}
+function controls() {
+  const c = document.getElementById("controls"); c.innerHTML = "";
+  for (const side of ["off", "on"]) {
+    const g = document.createElement("div"); g.className = "group"; g.style.borderLeftColor = `var(--${side})`;
+    g.appendChild(seg(`<span class="${side}c">reasoning ${side}</span> position`, (side === "off" ? D.pos_off : D.pos_on).map((p, i) => [i, PNAME[p]]), () => S[side], v => S[side] = v));
+    c.appendChild(g);
+  }
+  const g = document.createElement("div"); g.className = "group";
+  g.appendChild(seg("cosine", [["raw", "raw"], ["centered", "centered"]], () => S.measure, v => S.measure = v));
+  g.appendChild(seg("show", [["all", "all blocks"], ["cross", "off × on only"]], () => S.show, v => S.show = v));
+  const d = document.createElement("div"); d.className = "ctl"; d.innerHTML = `<span>layer <b id="lv">${S.layer}</b></span>`;
+  const r = document.createElement("input"); r.type = "range"; r.min = 0; r.max = 63; r.value = S.layer; r.oninput = () => { S.layer = +r.value; document.getElementById("lv").textContent = S.layer; heat(); lines(); };
+  d.appendChild(r); g.appendChild(d); c.appendChild(g);
+}
+function view(B) {
+  const off = D.names.map((name, i) => ({ side: "off", name, i })), on = D.names.map((name, i) => ({ side: "on", name, i }));
+  const val = (p, q) => p.side === "off" ? (q.side === "off" ? B.AA[p.i][q.i] : B.AB[p.i][q.i]) : (q.side === "on" ? B.BB[p.i][q.i] : B.AB[q.i][p.i]);
+  return S.show === "all" ? { rs: [...off, ...on], cs: [...off, ...on], val } : { rs: off, cs: on, val };
+}
+const tip = document.getElementById("tip");
+function heat() {
+  const { rs, cs, val } = view(ALL[S.layer]), sz = rs.length > 14 ? 30 : 38, lw = 130, rw = 2 * 30 + 10, top = 110, gap = 8;
+  const split = S.show === "all", ypos = k => top + k * sz + (split && k >= rs.length / 2 ? gap : 0), xpos = k => lw + rw + k * sz + (split && k >= cs.length / 2 ? gap : 0);
+  const svg = document.getElementById("heat"); svg.setAttribute("width", lw + rw + cs.length * sz + gap + 20); svg.setAttribute("height", top + rs.length * sz + gap + 10);
+  let s = `<text x="${lw + 15}" y="${top - 6}" text-anchor="middle" class="dim">off</text><text x="${lw + 45}" y="${top - 6}" text-anchor="middle" class="dim">on</text>`;
+  rs.forEach((p, a) => {
+    const y = ypos(a);
+    s += `<text x="${lw - 6}" y="${y + sz / 2 + 4}" text-anchor="end" style="fill:var(--${p.side})${p.i === CAT ? ";font-weight:600" : ""}" data-row="${p.i}">${p.name}</text>`;
+    ["off", "on"].forEach((k, b) => { const v = rate(p.name, k); s += `<rect x="${lw + b * 30}" y="${y}" width="29" height="${sz - 1}" fill="${v === null ? "var(--bg)" : `rgba(230,159,0,${0.15 + 0.85 * v})`}"/><text x="${lw + b * 30 + 15}" y="${y + sz / 2 + 4}" text-anchor="middle" class="cellv">${v === null ? "" : Math.round(100 * v)}</text>`; });
+    cs.forEach((q, c) => {
+      const v = val(p, q), x = xpos(c), diag = p.side === q.side && p.i === q.i;
+      s += `<rect x="${x}" y="${y}" width="${sz - 1}" height="${sz - 1}" fill="${color(v)}" data-a="${a}" data-c="${c}"${diag ? ' stroke="#e6e7ea" stroke-width="1" stroke-dasharray="2 2"' : ""}/>`;
+      s += `<text x="${x + sz / 2}" y="${y + sz / 2 + 4}" text-anchor="middle" class="cellv">${v.toFixed(2).replace("0.", ".")}</text>`;
+    });
+  });
+  cs.forEach((q, c) => s += `<text transform="translate(${xpos(c) + sz / 2 + 4},${top - 6}) rotate(-60)" style="fill:var(--${q.side})${q.i === CAT ? ";font-weight:600" : ""}">${q.name}</text>`);
+  svg.innerHTML = s;
+  svg.onmousemove = e => {
+    const t = e.target;
+    if (t.dataset.row) { tip.innerHTML = catHTML(D.names[+t.dataset.row]); place(e); return; }
+    if (!t.dataset.a) { tip.style.display = "none"; return; }
+    const p = rs[+t.dataset.a], q = cs[+t.dataset.c];
+    tip.innerHTML = tipHTML(p, q, val(p, q)); place(e);
+  };
+  svg.onmouseleave = () => tip.style.display = "none";
+}
+function place(e) {
+  tip.style.display = "block"; tip.style.left = Math.min(e.clientX + 14, innerWidth - tip.offsetWidth - 10) + "px";
+  tip.style.top = (e.clientY + 14 + tip.offsetHeight > innerHeight ? Math.max(4, e.clientY - 14 - tip.offsetHeight) : e.clientY + 14) + "px";
+}
+const pct = (c, m) => { const r = D.rates[c][m]; return r ? `${Math.round(100 * r[0] / r[1])}% <span style="color:var(--ink3)">(${r[0]}/${r[1]})</span>` : "–"; };
+function catHTML(c) {
+  const k = D.names.indexOf(c);
+  return `<div style="color:var(--ink);font-size:14px;font-weight:600">${c}</div><div style="color:var(--ink3)">${esc(D.desc[c])}</div><div style="margin-top:6px">${D.n[k]} prompts; refused ${pct(c, "off")} reasoning off, ${pct(c, "on")} reasoning on</div><ul style="margin:6px 0 0;padding-left:16px">${D.examples[c].slice(0, 4).map(x => `<li>${esc(x)}</li>`).join("")}</ul>`;
+}
+function tipHTML(p, q, v) {
+  const where = x => `<span class="${x.side}c">${x.side}</span> ${x.name} <span style="color:var(--ink3)">at ${esc(PNAME[x.side === "off" ? D.pos_off[S.off] : D.pos_on[S.on]])}</span>`;
+  const diag = p.side === q.side && p.i === q.i;
+  const ys = ALL.map(B => view(B).val(p, q));
+  const td = 'style="padding:2px 0 2px 14px;text-align:right;font-variant-numeric:tabular-nums"';
+  const row = x => `<tr><td style="padding:2px 0;color:var(--ink)">${x.name}</td><td ${td}>${D.n[x.i]}</td><td ${td}>${pct(x.name, "off")}</td><td ${td}>${pct(x.name, "on")}</td></tr>`;
+  return `<div style="display:flex;align-items:baseline;gap:10px"><span style="font-size:22px;font-weight:600;color:${color(v)};font-variant-numeric:tabular-nums">${(v > 0 ? "+" : "") + v.toFixed(2)}</span><span style="color:var(--ink3)">${diag ? "split-half cosine" : "cosine"} at layer ${S.layer}</span></div>
+    <div style="margin-top:4px">${where(p)}</div>${diag ? "" : `<div>${where(q)}</div>`}
+    <table style="border-collapse:collapse;margin-top:8px;font-size:12px"><tr><th style="text-align:left;font-weight:500;color:var(--ink3);font-size:11px">category</th><th style="padding-left:14px;font-weight:500;color:var(--ink3);font-size:11px">prompts</th><th style="padding-left:14px;font-weight:500;color:var(--ink3);font-size:11px">refused, no CoT</th><th style="padding-left:14px;font-weight:500;color:var(--ink3);font-size:11px">refused, CoT</th></tr>${row(p)}${p.i === q.i ? "" : row(q)}</table>${spark(ys)}`;
+}
+function spark(ys) {
+  const w = 280, h = 80, pl = 22, X = L => pl + L / 63 * (w - pl - 6), Y = y => 6 + (h - 22) / 2 * (1 - y);
+  let a = "";
+  for (const y of [-1, 0, 1]) a += `<line x1="${pl}" x2="${w - 6}" y1="${Y(y)}" y2="${Y(y)}" stroke="${y ? "#2c2f38" : "#454a57"}"/><text x="${pl - 4}" y="${Y(y) + 4}" text-anchor="end" class="dim">${y > 0 ? "+1" : y}</text>`;
+  for (const L of [0, 16, 32, 48, 63]) a += `<text x="${X(L)}" y="${h - 2}" text-anchor="middle" class="dim">${L}</text>`;
+  const now = ys[S.layer];
+  return `<div style="margin-top:10px;color:var(--ink3);font-size:11px">this cell by layer</div><svg width="${w}" height="${h}" style="display:block">${a}<polyline points="${ys.map((y, L) => `${X(L).toFixed(1)},${Y(y).toFixed(1)}`).join(" ")}" fill="none" stroke="#e6e7ea" stroke-width="1.5"/><circle cx="${X(S.layer)}" cy="${Y(now)}" r="3.5" fill="${color(now)}" stroke="#e6e7ea"/></svg>`;
+}
+function lines() {
+  const cat = (i, j) => i < CAT && j < CAT;
+  const series = [["off × off, distinct categories", "#b9a3ff", B => B.AA, (i, j) => j > i && cat(i, j)], ["on × on, distinct categories", "#6fd6a8", B => B.BB, (i, j) => j > i && cat(i, j)],
+    ["off × on, own row", "#ff6b3d", B => B.AB, (i, j) => i === j && cat(i, j)], ["off × on, different categories", "#e6e7ea", B => B.AB, (i, j) => i !== j && cat(i, j)],
+    ["split-half, off", "#8d7bc9", B => B.AA, (i, j) => i === j && cat(i, j)], ["split-half, on", "#4fa585", B => B.BB, (i, j) => i === j && cat(i, j)]];
+  const w = 480, h = 280, pl = 36, pb = 24, Y = y => 10 + (h - pb - 20) / 2 * (1 - y), Xp = L => pl + L / 63 * (w - pl);
+  let s = `<line x1="${pl}" x2="${w}" y1="${Y(0)}" y2="${Y(0)}" stroke="#454a57"/><line x1="${Xp(S.layer)}" x2="${Xp(S.layer)}" y1="0" y2="${h - pb}" stroke="#454a57"/>`;
+  for (const y of [-1, -0.5, 0, 0.5, 1]) s += `<text x="${pl - 4}" y="${Y(y) + 4}" text-anchor="end" class="dim">${y}</text>`;
+  for (const L of [0, 16, 32, 48, 63]) s += `<text x="${Xp(L)}" y="${h - 6}" text-anchor="middle" class="dim">${L}</text>`;
+  series.forEach(([name, col, get, keep], g) => {
+    const pts = ALL.map((B, L) => { const M = get(B); let sum = 0, c = 0; M.forEach((r, i) => r.forEach((v, j) => { if (keep(i, j)) { sum += v; c++; } })); return `${Xp(L)},${Y(sum / c)}`; });
+    s += `<polyline points="${pts.join(" ")}" fill="none" stroke="${col}" stroke-width="2"${name.startsWith("split") ? ' stroke-dasharray="4 3"' : ""}/><text x="${pl + 8}" y="${Y(-0.45) + 14 * g}" style="fill:${col}">${name}</text>`;
+  });
+  const svg = document.getElementById("lines"); svg.setAttribute("width", w + 16); svg.setAttribute("height", h); svg.innerHTML = s;
+  document.getElementById("ltitle").textContent = `mean cosine by layer (${S.measure})`;
+}
+function cats() {
+  document.getElementById("cats").innerHTML = `<tr><th>category</th><th>prompts</th><th>refused, no CoT</th><th>refused, CoT</th><th>description given to the labeller</th><th>first prompts</th></tr>` +
+    D.names.map((c, k) => `<tr><td style="color:var(--ink)">${c}</td><td class="num">${D.n[k]}</td><td class="num">${pct(c, "off")}</td><td class="num">${pct(c, "on")}</td><td>${esc(D.desc[c])}</td><td>${D.examples[c].slice(0, 3).map(esc).join("<br>")}</td></tr>`).join("");
+}
+function draw() { ALL = Array.from({ length: 64 }, (_, L) => block(L)); controls(); heat(); lines(); }
+draw(); cats();
+</script>
+</body>
+</html>

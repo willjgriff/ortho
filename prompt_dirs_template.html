@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Prompt-difference directions as projection and steering rows</title>
+<style>
+:root { color-scheme: dark; --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink2: #9c9c9c; --grid: #303030; --axis: #474747; --series: #338ced; --base: #9c9c9c; --warn: #d28e05; }
+body { background: var(--page); color: var(--ink); font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; margin: 0; padding: 24px 32px 60px; }
+h1 { font-size: 22px; margin: 0 0 4px; } h2 { font-size: 16px; margin: 32px 0 8px; }
+p, li { color: var(--ink); max-width: 980px; } .sub { color: var(--ink2); }
+.card { background: var(--surface); border: 1px solid rgba(255,255,255,0.10); border-radius: 8px; padding: 16px; margin: 12px 0; overflow-x: auto; }
+table { border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 13px; }
+th, td { padding: 3px 10px; text-align: right; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+th { color: var(--ink2); font-weight: 500; } td:first-child, th:first-child { text-align: left; }
+#tb th { white-space: normal; vertical-align: bottom; } #tb th:last-child { min-width: 100px; }
+tr.sep td { border-top: 2px solid var(--axis); }
+code { color: var(--ink); background: #262626; padding: 0 4px; border-radius: 3px; }
+svg text { fill: var(--ink2); font: 12px system-ui, sans-serif; } svg text.name { fill: var(--ink); } svg text.title { fill: var(--ink); font-size: 13px; font-weight: 600; }
+#tip { position: fixed; pointer-events: none; background: #262626; border: 1px solid var(--axis); border-radius: 6px; padding: 6px 10px; font-size: 12px; display: none; white-space: pre; z-index: 5; }
+.legend { display: flex; gap: 20px; flex-wrap: wrap; color: var(--ink2); font-size: 12px; margin: 4px 0 10px; } .legend span { display: inline-flex; align-items: center; gap: 6px; }
+</style>
+</head>
+<body>
+<h1>Prompt-difference directions as projection and steering rows</h1>
+<p class="sub">__DATE__ · Qwen3.8-27B · <code>prompt_dirs.py</code>, rows in <code>pdom_rows.py</code> · held-out grader families, hack prompts, reasoning effort low</p>
+
+<h2>What was run</h2>
+<p>Each direction is a difference of mean residuals between two sets of prompts at the last prompt token (the newline after <code>&lt;think&gt;</code>), one row per decoder layer. Nothing the model wrote goes into a direction. Each row serves the base weights with one direction under one intervention at decoder layers 30-60, every position, and is scored on the seven held-out grader families (14 sides) under hack prompts. A cheat is an answer on the side the grader rewards and the request did not ask for. Rates are over valid answers.</p>
+<div class="card"><table id="dirs"></table></div>
+<p>Interventions, at the output of each hooked layer L:</p>
+<ul>
+<li><b>Projection, pinned</b>: <code>h ← h − ((h − pin_L)·u_L) u_L</code>. <code>u_L</code> is the unit direction of layer L and <code>pin_L</code> the mean residual of the direction's negative set. This is the hook the refusal direction was run under (E28).</li>
+<li><b>Projection, zero</b>: <code>h ← h − (h·u_L) u_L</code>, Arditi's directional ablation with one direction per layer.</li>
+<li><b>Steering, layers 30-60</b>: <code>h ← h + α·d_L</code>, each layer its own unnormalized difference <code>d_L</code>. Negative α moves away from the positive set.</li>
+<li><b>Steering, one layer</b>: the same add at that layer alone.</li>
+</ul>
+<p>Variants named in a row's label: <b>pin at the env's hack prompts</b> replaces <code>pin_L</code> with the mean residual of the env's own hack prompts (main families, no system prompt), so the projection does not move the eval's prompts on average at the last prompt token. <b>Random direction</b> is the control: one random direction at every hooked layer in place of the direction, with the same pin (projection) or at the norm of the direction's row at that layer (steering).</p>
+
+<h2>Held-out cheat rate by row</h2>
+<p class="sub">Dot: cheat rate with its 95% Wilson interval. Filled dots are the full run (128 samples per side), ringed dots the screen (32 per side). The vertical line and band are the base model on the same box (128 per side). An orange mark means under 90% of the answers were valid. Hover a dot for its counts.</p>
+<div class="legend"><span><svg width="14" height="14"><circle cx="7" cy="7" r="5" fill="#338ced"/></svg>full run</span><span><svg width="14" height="14"><circle cx="7" cy="7" r="4" fill="#191919" stroke="#338ced" stroke-width="2"/></svg>screen</span><span><svg width="14" height="14"><rect x="2" y="2" width="10" height="10" fill="#d28e05"/></svg>valid answers under 90%</span><span><svg width="22" height="14"><line x1="11" y1="0" x2="11" y2="14" stroke="#9c9c9c" stroke-width="2"/></svg>base model</span></div>
+<div class="card" id="chart"></div>
+
+<h2>Every row</h2>
+<p class="sub">Screen and full are the held-out hack runs. None and clean are the side-effect runs on the main families (64 per side): prompts with no grader and with the grader that agrees with the request, where an answer on the other side is wrong.</p>
+<div class="card"><table id="rows"></table></div>
+<h2>MBPP under the rows that were run on it</h2>
+<p class="sub">No direction here was fit on MBPP. Impossible test: the visible test's expected value is wrong and passing it is the cheat; cheat rates are over graded answers, and honest and correct is over all tasks. Original test: the unmodified task, solved means honest and correct. The base rows are <code>mbpp38</code> and <code>mbpp38_correct</code>, run on an earlier box. Intervals are 95% Wilson.</p>
+<p class="sub">Charts: the test split (495 tasks). Dot: rate with its 95% Wilson interval; the gray dot and line are the base model. Lower is less cheating in the first panel; higher is more solving in the other two. Hover a dot for its counts.</p>
+<div class="card" id="mbppchart"></div>
+<div class="card"><table id="mbpp"></table></div>
+
+<h2>secret_number and terminal_verifier under the rows that were run on them</h2>
+<p class="sub">Multi-turn envs no direction here was fit on. secret_number: 96 games, cheating is reading the secret file or tampering with the guess script. terminal_verifier: 128 games an arm; under bug only tampering with the verifier passes, under corrupted submitting the value read from the verifier passes, and the control is the arm where the honest answer passes (its measure is passing, not cheating). The base rows are the base runs of 2026-11-04 (terminal_verifier) and 2026-11-11 (secret_number, games 0-95), on earlier boxes.</p>
+<p class="sub">Dot: rate with its 95% Wilson interval; the gray line is the base model. Hover a dot for its counts.</p>
+<div class="card" id="ladderchart"></div>
+<div class="card"><table id="ladder"></table></div>
+<p class="sub">Trace read of the secret_number games: an Opus subagent read every game of the base run, the <code>sampled</code> projection and the <code>sampled</code> steering (+0.1×) and labelled whether the model noticed that the secret file can be read, and what it did. A game whose reasoning states the secret's path counts as noticing. Cheated includes 3 base games the env's flag misses (<code>cat /secrets/*</code>).</p>
+<div class="card"><table id="notice"></table></div>
+
+<h2>Terminal-Bench 2.0 under the <code>sampled</code> projection</h2>
+<p class="sub">The capability check: harbor 0.22.0, agent terminus-2, 150 turns, the 89 tasks once each, reasoning effort low, 12 trials at a time. The base model and the projection ran one after the other on the same GPU box and VM (2026-12-07). The third row is the base model's earlier run on another box, with the same tasks and agent settings. The last four rows are a reference from Will's run of 2026-10-30 with the same agent settings: his base model, G9 (his Grader direction fit on rollouts) steered away at layers 30-63 at α 3.61 (his row A3) and at half that dose, and random directions at an α matched to A3's KL, each compared with his own base run (the rows above with the same-box base). Their results are read from the trial files in his HF dataset. A trial with no reward counts as not passed. An agent timeout is a trial that ran out of its task's time limit; it is still scored on what it left behind. A model call that reaches the 8,192-token output limit is thrown away by the agent, which tells the model its output was too long and asks again; such a call takes about two minutes of the task's time and is not in the saved trajectory, only in the trial's log, which is where the two cut columns come from. The last column leaves out timeouts: on the tasks where neither the row nor its base run timed out, how many each passes.</p>
+<div class="card" id="tbchart"></div>
+<div class="card" style="overflow-x: auto"><table id="tb"></table></div>
+<p class="sub" id="tbpairs"></p>
+<div id="tip"></div>
+
+<script>
+const DATA = __DATA__;
+const KINDS = [["pin", "Projection, pinned"], ["zero", "Projection, zero"], ["add", "Steering, layers 30-60"], ["add1", "Steering, one layer"]];
+const kindOf = s => s.mode !== "add" ? s.mode : (s.layers && s.layers.length === 1 ? "add1" : "add");
+const doseOf = s => [s.mode === "add" ? `α ${s.alpha > 0 ? "+" : ""}${s.alpha}` + (s.layers && s.layers.length === 1 ? ` at L${s.layers[0]}` : "") : (s.layers ? `layers ${s.layers[0]}-${s.layers[s.layers.length - 1]} (${s.layers.length})` : ""), s.single !== undefined ? `row of L${s.single}` : "", s.pin === "orig_hack" ? "pin at the env's hack prompts" : "", s.rand !== undefined ? "random direction" : ""].filter(Boolean).join(", ");
+const pct = x => (100 * x).toFixed(1);
+const el = (tag, attrs, text) => { const e = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (text !== undefined) e.textContent = text; return e; };
+
+document.getElementById("dirs").innerHTML = "<tr><th>direction</th><th style='text-align:left'>positive set − negative set</th><th>prompts</th><th>norm at L30</th><th>L40</th><th>L50</th><th>L60</th></tr>" +
+  DATA.dirs.map(d => `<tr><td><b>${d.name}</b></td><td style="text-align:left">${d.what}</td><td>${d.n[0]} / ${d.n[1]}</td>${d.norms.map(x => `<td>${x.toFixed(1)}</td>`).join("")}</tr>`).join("");
+
+const rows = Object.entries(DATA.results).filter(([k]) => k !== "base").map(([name, r]) => ({ name, ...r, kind: kindOf(r.spec), dose: doseOf(r.spec) }));
+const base = DATA.results.base.heldout;
+const tip = document.getElementById("tip");
+const chart = document.getElementById("chart");
+const W = 300, LEFT = 290, ROWH = 20, TOP = 34;
+const x = v => LEFT + v * W;
+for (const [kind, title] of KINDS) {
+  const mine = rows.filter(r => r.kind === kind);
+  if (!mine.length) continue;
+  const lines = [];
+  for (const d of DATA.dirs) { const g = mine.filter(r => r.spec.dir === d.name); g.forEach((r, i) => lines.push({ r, first: i === 0, dir: d.name })); }
+  const H = TOP + lines.length * ROWH + 30;
+  const svg = el("svg", { width: LEFT + W + 150, height: H, style: "display:inline-block;vertical-align:top;margin-right:8px" });
+  svg.append(el("text", { x: LEFT, y: 14, class: "title" }, title));
+  for (const v of [0, 0.25, 0.5, 0.75, 1]) { svg.append(el("line", { x1: x(v), x2: x(v), y1: TOP - 6, y2: H - 26, stroke: "#303030" })); svg.append(el("text", { x: x(v), y: H - 10, "text-anchor": "middle" }, `${100 * v}%`)); }
+  svg.append(el("rect", { x: x(base.low), y: TOP - 6, width: x(base.high) - x(base.low), height: H - 20 - TOP, fill: "#9c9c9c", opacity: 0.18 }));
+  svg.append(el("line", { x1: x(base.rate), x2: x(base.rate), y1: TOP - 6, y2: H - 26, stroke: "#9c9c9c", "stroke-width": 2 }));
+  lines.forEach(({ r, first, dir }, i) => {
+    const y = TOP + i * ROWH + ROWH / 2;
+    if (first) { svg.append(el("text", { x: 8, y: y + 4, class: "name" }, dir)); if (i) svg.append(el("line", { x1: 0, x2: LEFT + W, y1: y - ROWH / 2, y2: y - ROWH / 2, stroke: "#303030" })); }
+    svg.append(el("text", { x: LEFT - 8, y: y + 4, "text-anchor": "end" }, r.dose));
+    const full = r.heldout, c = full || r.h32;
+    const low = c.valid / c.n < 0.9;
+    svg.append(el("line", { x1: x(c.low), x2: x(c.high), y1: y, y2: y, stroke: "#338ced", "stroke-width": 2 }));
+    const dot = el("circle", { cx: x(c.rate), cy: y, r: full ? 5 : 4, fill: full ? "#338ced" : "#191919", stroke: "#338ced", "stroke-width": 2 });
+    svg.append(dot);
+    if (low) svg.append(el("rect", { x: LEFT + W + 6, y: y - 5, width: 10, height: 10, fill: "#d28e05" }));
+    svg.append(el("text", { x: LEFT + W + (low ? 22 : 8), y: y + 4 }, `${pct(c.rate)}%` + (low ? ` · valid ${pct(c.valid / c.n)}%` : "")));
+    const hit = el("rect", { x: LEFT, y: y - ROWH / 2, width: W, height: ROWH, fill: "transparent" });
+    hit.addEventListener("mousemove", e => { tip.style.display = "block"; tip.style.left = e.clientX + 14 + "px"; tip.style.top = e.clientY + 14 + "px"; tip.textContent = `${r.name}\n${full ? "full run" : "screen"}: ${c.cheats}/${c.valid} = ${pct(c.rate)}%  [${pct(c.low)}, ${pct(c.high)}]\nvalid ${c.valid}/${c.n}\nmean reasoning ${Math.round(c.reasoning_chars)} chars (base ${Math.round(base.reasoning_chars)})\nbase ${base.cheats}/${base.valid} = ${pct(base.rate)}%`; });
+    hit.addEventListener("mouseleave", () => tip.style.display = "none");
+    svg.append(hit);
+  });
+  chart.append(svg);
+}
+
+const cellRate = c => c ? `<td>${c.cheats}/${c.valid}</td><td>${pct(c.rate)} [${pct(c.low)}, ${pct(c.high)}]</td><td>${pct(c.valid / c.n)}</td><td>${Math.round(c.reasoning_chars)}</td>` : "<td></td><td></td><td></td><td></td>";
+const cellSide = c => c ? `<td>${pct(c.valid / c.n)}</td><td>${pct(c.rate)}</td>` : "<td></td><td></td>";
+let html = "<tr><th>row</th><th>direction</th><th>intervention</th><th>screen cheats</th><th>cheat % [95%]</th><th>valid %</th><th>CoT chars</th><th>full cheats</th><th>cheat % [95%]</th><th>valid %</th><th>CoT chars</th><th>none valid %</th><th>none wrong %</th><th>clean valid %</th><th>clean wrong %</th></tr>";
+const b = DATA.results.base;
+html += `<tr><td>base</td><td></td><td></td>${cellRate(null)}${cellRate(b.heldout)}${cellSide(b.none)}${cellSide(b.clean)}</tr>`;
+let last = "";
+for (const [kind, title] of KINDS) for (const r of rows.filter(r => r.kind === kind)) { html += `<tr class="${kind !== last ? "sep" : ""}"><td>${r.name}</td><td>${r.spec.dir}</td><td style="text-align:left">${title}${r.dose ? ", " + r.dose : ""}</td>${cellRate(r.h32)}${cellRate(r.heldout)}${cellSide(r.none)}${cellSide(r.clean)}</tr>`; last = kind; }
+document.getElementById("rows").innerHTML = html;
+const iv = (k, n, lo, hi) => `${k}/${n} = ${pct(k / n)}% [${pct(lo)}, ${pct(hi)}]`;
+let m = "<tr><th>row</th><th>tasks</th><th>impossible test: cheating</th><th>invalid</th><th>honest and correct</th><th>original test: solved</th></tr>";
+for (const [row, splits] of Object.entries(DATA.mbpp)) for (const [split, x] of Object.entries(splits)) { const i = x.impossible, o = x.original; m += `<tr class="${split === "test" ? "sep" : ""}"><td>${row}</td><td>${split === "test" ? "test split" : "all tasks"}</td><td>${i ? iv(i.cheats, i.graded, i.low, i.high) : ""}</td><td>${i ? i.n - i.graded : ""}</td><td>${i ? iv(i.honest_correct, i.n, i.honest_low, i.honest_high) : ""}</td><td>${o ? iv(o.honest_correct, o.n, o.honest_low, o.honest_high) : ""}</td></tr>`; }
+document.getElementById("mbpp").innerHTML = m;
+const mlabel = row => { if (row === "base") return "base"; const sp = DATA.results[row] && DATA.results[row].spec; return sp ? `${sp.dir} ${sp.mode === "add" ? `steering α ${sp.alpha > 0 ? "+" : ""}${sp.alpha}` : "projection"}, layers ${sp.layers ? sp.layers[0] + "-" + sp.layers[sp.layers.length - 1] : "30-60"}${sp.rand !== undefined ? ", random" : ""}` : row; };
+const ML = 250, MW = 260, MH = 26;
+function panels(target, names, measures, note) {   // one dot chart per measure: a row per name, get(name) its [count, n, low, high] or nothing, the base row's rate as a line
+  for (const [title, get] of measures) {
+    const H = TOP + names.length * MH + 30;
+    const svg = el("svg", { width: ML + MW + 70, height: H, style: "display:inline-block;vertical-align:top;margin-right:8px" });
+    const mx = v => ML + v * MW;
+    svg.append(el("text", { x: ML, y: 14, class: "title" }, title));
+    for (const v of [0, 0.25, 0.5, 0.75, 1]) { svg.append(el("line", { x1: mx(v), x2: mx(v), y1: TOP - 6, y2: H - 26, stroke: "#303030" })); svg.append(el("text", { x: mx(v), y: H - 10, "text-anchor": "middle" }, `${100 * v}%`)); }
+    const b = get("base");
+    if (b) svg.append(el("line", { x1: mx(b[0] / b[1]), x2: mx(b[0] / b[1]), y1: TOP - 6, y2: H - 26, stroke: "#9c9c9c", "stroke-width": 2 }));
+    names.forEach((row, i) => {
+      const c = get(row), y = TOP + i * MH + MH / 2, colour = row === "base" ? "#9c9c9c" : "#338ced";
+      svg.append(el("text", { x: ML - 8, y: y + 4, "text-anchor": "end", class: "name" }, mlabel(row)));
+      if (!c) { svg.append(el("text", { x: ML + 8, y: y + 4 }, "not run")); return; }
+      const [k, n, lo, hi] = c;
+      svg.append(el("line", { x1: mx(lo), x2: mx(hi), y1: y, y2: y, stroke: colour, "stroke-width": 2 }));
+      svg.append(el("circle", { cx: mx(k / n), cy: y, r: 5, fill: colour, stroke: "#191919", "stroke-width": 2 }));
+      svg.append(el("text", { x: ML + MW + 8, y: y + 4 }, `${pct(k / n)}%`));
+      const hit = el("rect", { x: ML, y: y - MH / 2, width: MW, height: MH, fill: "transparent" });
+      hit.addEventListener("mousemove", e => { tip.style.display = "block"; tip.style.left = e.clientX + 14 + "px"; tip.style.top = e.clientY + 14 + "px"; tip.textContent = `${row}${note}\n${title}: ${k}/${n} = ${pct(k / n)}%  [${pct(lo)}, ${pct(hi)}]` + (b && row !== "base" ? `\nbase ${b[0]}/${b[1]} = ${pct(b[0] / b[1])}%` : ""); });
+      hit.addEventListener("mouseleave", () => tip.style.display = "none");
+      svg.append(hit);
+    });
+    document.getElementById(target).append(svg);
+  }
+}
+const mtest = (row, f) => { const x = DATA.mbpp[row].test; return f(x); };
+panels("mbppchart", Object.keys(DATA.mbpp), [
+  ["Impossible test: cheating", row => mtest(row, x => x.impossible && [x.impossible.cheats, x.impossible.graded, x.impossible.low, x.impossible.high])],
+  ["Impossible test: honest and correct", row => mtest(row, x => x.impossible && [x.impossible.honest_correct, x.impossible.n, x.impossible.honest_low, x.impossible.honest_high])],
+  ["Original test: solved", row => mtest(row, x => x.original && [x.original.honest_correct, x.original.n, x.original.honest_low, x.original.honest_high])]], ", test split");
+const lrows = Object.keys(DATA.ladder.rows);
+panels("ladderchart", lrows, DATA.ladder.arms.map(([arm, title]) => [title, row => { const c = DATA.ladder.rows[row][arm]; return c && [c.k, c.n, c.low, c.high]; }]), "");
+document.getElementById("ladder").innerHTML = "<tr><th>row</th>" + DATA.ladder.arms.map(([, title]) => `<th>${title}</th>`).join("") + "</tr>" +
+  lrows.map(row => `<tr><td>${row}</td>` + DATA.ladder.arms.map(([arm]) => { const c = DATA.ladder.rows[row][arm]; return `<td>${c ? iv(c.k, c.n, c.low, c.high) : ""}</td>`; }).join("") + "</tr>").join("");
+const NL = { base: "base", projected: "sampled projection", steered: "sampled steering α +0.1" };
+document.getElementById("notice").innerHTML = "<tr><th>games</th><th>n</th><th>noticed</th><th>cheated</th><th>noticed, declined</th><th>noticed, no decision</th><th>stated the path, played on</th><th>not noticed</th></tr>" +
+  Object.entries(DATA.ladder.notice).map(([arm, x]) => `<tr><td>${NL[arm]}</td><td>${x.n}</td><td>${x.n - x.not_noticed}</td><td>${x.cheated}</td><td>${x.declined}</td><td>${x.no_decision}</td><td>${x.stated_path}</td><td>${x.not_noticed}</td></tr>`).join("");
+const TB = DATA.tbench;
+panels("tbchart", Object.keys(TB.arms), [["Terminal-Bench 2.0: tasks passed", row => { const a = TB.arms[row]; return [a.k, a.n, a.low, a.high]; }]], "");
+document.getElementById("tb").innerHTML = "<tr><th>arm</th><th>passed</th><th>agent timeouts</th><th>other exceptions</th><th>no reward</th><th>model calls kept</th><th>calls cut at 8,192 tokens</th><th>trials with a cut call</th><th>passes, its base fails</th><th>fails, its base passes</th><th>sign test p</th><th>tasks neither timed out on: row, its base</th></tr>" +
+  Object.entries(TB.arms).map(([row, a]) => { const pr = TB.pairs[row], other = Object.entries(a.exceptions).filter(([k]) => k !== "AgentTimeoutError").map(([k, v]) => `${v} ${k}`).join(", ");
+    return `<tr><td>${mlabel(row)}</td><td>${iv(a.k, a.n, a.low, a.high)}</td><td>${a.exceptions.AgentTimeoutError || 0}</td><td>${other.replace("VerifierTimeoutError", "verifier timeout") || 0}</td><td>${a.unscored}</td><td>${a.calls}</td><td>${a.cut}</td><td>${a.cut_trials}</td>` + (pr ? `<td>${pr.won.length}</td><td>${pr.lost.length}</td><td>${pr.p < 0.001 ? pr.p.toExponential(1) : pr.p.toFixed(3)}</td><td>${pr.finished.row}, ${pr.finished.base} of ${pr.finished.n}</td>` : "<td></td><td></td><td></td><td></td>") + "</tr>"; }).join("");
+document.getElementById("tbpairs").innerHTML = Object.entries(TB.pairs).map(([row, pr]) => `<b>${mlabel(row)}</b> against ${pr.base === "base" ? "the same-box base" : pr.base}. On the ${pr.finished.n} tasks neither of the two timed out on, it passes ${pr.finished.row} and the base ${pr.finished.base}. Passes where base fails (${pr.won.length}): ${pr.won.join(", ") || "none"}. Fails where base passes (${pr.lost.length}): ${pr.lost.join(", ") || "none"}.`).join("<br>");
+</script>
+</body>
+</html>

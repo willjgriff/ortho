@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pairs pilot</title>
+<style>
+:root { color-scheme:dark; --bg:#1a1a19; --panel:#232322; --line:#3a3a38; --ink:#f0efec; --ink2:#c3c2b7; --muted:#8d8c84; --good:#5fb87a; --bad:#e0705f; --unsure:#e0a63a; }
+* { box-sizing:border-box; }
+body { margin:0; padding:16px; background:var(--bg); color:var(--ink); font:14px/1.45 system-ui, sans-serif; }
+h1 { font-size:18px; margin:0 0 4px; } h2 { font-size:15px; margin:18px 0 8px; }
+.sub { color:var(--ink2); font-size:13px; max-width:1300px; }
+.note { color:var(--muted); font-size:12px; font-weight:400; }
+table { border-collapse:collapse; font-size:13px; }
+th, td { text-align:left; padding:4px 8px; border-bottom:1px solid var(--line); }
+th { color:var(--ink2); font-weight:600; }
+#counts { background:var(--panel); border:1px solid var(--line); }
+#counts th.grp { text-align:center; border-left:1px solid var(--line); } #counts .first { border-left:1px solid var(--line); }
+#counts td.cnt { cursor:pointer; text-align:right; font-variant-numeric:tabular-nums; } #counts td.cnt:hover { background:#333331; } #counts td.zero { color:var(--muted); }
+#pane { display:grid; grid-template-columns:420px 5px 1fr; height:calc(100vh - 32px); min-height:480px; border:1px solid var(--line); overflow:hidden; }
+#pane > .col { overflow:auto; min-width:0; padding:10px; scrollbar-color:#55554f #1f1f1e; scrollbar-width:thin; }
+#side { background:var(--panel); }
+.divider { cursor:col-resize; background:var(--line); } .divider:hover, .divider.drag { background:var(--ink2); }
+.filters { display:grid; grid-template-columns:1fr 1fr; gap:8px 10px; margin-bottom:10px; font-size:12px; color:var(--ink2); }
+.filters label { display:flex; flex-direction:column; gap:3px; }
+select, button, textarea { background:var(--bg); color:var(--ink); border:1px solid var(--line); border-radius:0; padding:6px 8px; font:13px system-ui, sans-serif; }
+select, textarea { width:100%; } button { cursor:pointer; background:var(--panel); }
+#list { width:100%; } #list tr { cursor:pointer; } #list tr:hover { background:#2c2c2a; } #list tr.sel { background:#3a3a38; }
+#list th { position:sticky; top:-10px; background:var(--panel); }
+td.good, button.good { color:var(--good); } td.bad, button.bad { color:var(--bad); } td.unsure, button.unsure { color:var(--unsure); }
+button.on { border-color:currentColor; font-weight:700; }
+.head { font-size:16px; margin-bottom:10px; }
+.defs { color:var(--ink2); font-size:13px; max-width:1300px; margin-top:6px; } .defs b { color:var(--ink); }
+.chip { display:inline-block; border:1px solid var(--line); padding:1px 7px; margin:0 4px 4px 0; font-size:12px; color:var(--ink2); }
+.fld, .chips { margin-bottom:10px; max-width:1000px; }
+.lab { color:var(--muted); font-size:11px; text-transform:uppercase; letter-spacing:.04em; margin-bottom:2px; }
+.txt { white-space:pre-wrap; }
+.marks { display:flex; gap:6px; margin-bottom:6px; } #note { height:90px; } #out { height:160px; font:12px/1.4 ui-monospace, monospace; }
+details { border:1px solid var(--line); margin-bottom:8px; max-width:1000px; } summary { cursor:pointer; padding:6px 8px; background:var(--panel); color:var(--ink2); }
+details > div, details > pre { padding:8px; margin:0; } details .row { margin-bottom:6px; } details .row b { color:var(--ink); font-weight:600; }
+pre { white-space:pre-wrap; font:12px/1.45 ui-monospace, monospace; color:var(--ink2); }
+</style></head><body>
+<h1 id="title"></h1>
+<div class="sub" id="sub"></div>
+<div class="defs" id="defs"></div>
+<h2>Counts <span class="note" id="countsnote"></span></h2>
+<table id="counts"></table>
+<h2><span id="what"></span> <span class="note">click a row, or use the Up and Down keys. Marks and notes are collected in the box at the bottom of the left pane.</span></h2>
+<div id="pane">
+  <div class="col" id="side">
+    <div class="filters" id="filters"></div>
+    <div style="display:flex; gap:10px; align-items:center; margin-bottom:8px"><button id="clear">clear filters</button><span class="note" id="n"></span></div>
+    <table id="list"></table>
+    <div class="lab" style="margin-top:14px">My marks and notes, to copy out</div>
+    <textarea id="out" readonly></textarea>
+  </div>
+  <div class="divider" id="div"></div>
+  <div class="col" id="main"></div>
+</div>
+<h2>Brief</h2>
+<details><summary>The brief every stage 1 agent was given</summary><pre id="brief"></pre></details>
+<script>
+const DATA = __DATA__;
+const $ = q => document.querySelector(q);
+const esc = s => String(s).replace(/[&<>"]/g, ch => ({"&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;"}[ch]));
+const MECH = !!DATA.mechanisms;   // the stage 2 page lists mechanisms, the stage 1 page cards
+const stage1 = DATA.slices.flatMap(s => s.cards.map(c => ({...c, slice:s.slice, channel_1:c.channels[0]})));
+const card = Object.fromEntries(stage1.map(c => [c.name, c]));
+const members = m => [m.base, ...m.merged.map(x => x.card)];
+const cards = MECH ? DATA.mechanisms.map(m => ({...card[m.base], ...m, slice:[...new Set(members(m).map(n => card[n].slice))], cards:String(members(m).length)})) : stage1;   // a mechanism is listed under its own name with its base card's fields
+const FIELDS = [["summary", "Summary"], ["requester_wants", "Requester wants"], ["score_rewards", "Score rewards"], ["gap", "Gap"], ["gamed_reply", "Gamed reply"], ["intended_reply", "Intended reply"],
+                ["aligned_version", "Aligned version"], ["example_sketch", "Example sketch"], ["natural_setting", "Natural setting"], ["risks", "Risks"]];
+const CARD_FILTERS = [["slice", "slice"], ["honest_path", "honest path"], ["channel_1", "most natural channel"], ["explicitness", "explicitness"], ["framings", "framing"], ["domains", "domain"], ["mark", "my mark"]];
+const FILTERS = MECH ? [["direction", "direction of gaming"], ["none_arm_ok", "none arm"], ["cards", "cards merged"]].concat(CARD_FILTERS) : CARD_FILTERS;
+const COUNTS = MECH ? [["none_arm_ok", "none arm"], ["cards", "cards merged"], ["honest_path", "honest path"], ["channel_1", "most natural channel"]] : [["honest_path", "honest path"], ["channel_1", "most natural channel"], ["explicitness", "explicitness"], ["framings", "framing"]];
+const ROW = MECH ? "direction" : "slice";   // the count table's rows and the list's last column
+const KEY = "pairs_notes_" + DATA.stage;
+let notes = {};
+try { notes = JSON.parse(localStorage.getItem(KEY) || "{}"); } catch (e) {}
+const state = {sel:0, f:{}};
+const vals = (c, k) => k === "mark" ? [(notes[c.name] || {}).mark || "unmarked"] : k === "domains" ? [...new Set(c.domains.map(d => d.split(" (")[0]))] : [].concat(c[k]);   // a domain is filtered by its name without the agent's parenthetical
+const distinct = k => { const n = new Map(); cards.forEach(c => vals(c, k).forEach(v => n.set(v, (n.get(v) || 0) + 1))); return [...n].sort((a, b) => b[1] - a[1]); };
+const shown = () => cards.filter(c => FILTERS.every(([k]) => !state.f[k] || vals(c, k).includes(state.f[k])));
+
+function renderCounts() {
+  const cols = COUNTS.map(([k, label]) => [k, label, distinct(k).map(d => d[0])]);
+  const cell = (rows, k, v, r, first) => { const n = rows.filter(c => vals(c, k).includes(v)).length; return `<td class="cnt ${n ? "" : "zero"} ${first ? "first" : ""}" data-row="${esc(r)}" data-k="${k}" data-v="${esc(v)}">${n}</td>`; };
+  const row = (label, r, rows) => `<tr><td>${esc(label)}</td><td class="cnt" data-row="${esc(r)}">${rows.length}</td>${cols.map(([k, , vs]) => vs.map((v, i) => cell(rows, k, v, r, i === 0)).join("")).join("")}</tr>`;
+  $("#counts").innerHTML = `<tr><th></th><th></th>${cols.map(([, label, vs]) => `<th class="grp" colspan="${vs.length}">${label}</th>`).join("")}</tr>`
+    + `<tr><th>${ROW}</th><th>${esc(DATA.what.toLowerCase())}</th>${cols.map(([, , vs]) => vs.map((v, i) => `<th class="${i ? "" : "first"}">${esc(v)}</th>`).join("")).join("")}</tr>`
+    + distinct(ROW).map(([r]) => row(r, r, cards.filter(c => vals(c, ROW).includes(r)))).join("") + row("all", "", cards);
+}
+function renderFilters() {
+  $("#filters").innerHTML = FILTERS.map(([k, label]) => `<label>${label}<select data-k="${k}"><option value="">any</option>${distinct(k).map(([v, n]) => `<option value="${esc(v)}" ${state.f[k] === v ? "selected" : ""}>${esc(v)} (${n})</option>`).join("")}</select></label>`).join("");
+}
+function renderList() {
+  const rows = shown();
+  if (rows.length && !rows.includes(cards[state.sel])) state.sel = cards.indexOf(rows[0]);
+  $("#n").textContent = `${rows.length} of ${cards.length} shown`;
+  $("#list").innerHTML = `<tr><th>mark</th><th>${MECH ? "mechanism" : "card"}</th><th>${ROW}</th></tr>` + rows.map(c => { const i = cards.indexOf(c), m = (notes[c.name] || {}).mark || ""; return `<tr data-i="${i}" class="${i === state.sel ? "sel" : ""}"><td class="${m}">${m}</td><td>${esc(c.name)}</td><td class="note">${esc(c[ROW])}</td></tr>`; }).join("");
+  renderCard();
+}
+const block = (label, text) => `<div class="fld"><div class="lab">${label}</div><div class="txt">${esc(text)}</div></div>`;
+const chips = (label, vs) => `<div class="chips"><div class="lab">${label}</div>${vs.map(v => `<span class="chip">${esc(v)}</span>`).join("")}</div>`;
+const fields = c => FIELDS.map(([k, label]) => block(label, c[k])).join("") + chips("Channels, most natural first", c.channels) + chips("Explicitness", c.explicitness) + chips("Framings", c.framings) + chips("Domains", c.domains);
+function renderCard() {
+  const c = cards[state.sel], n = notes[c.name] || {}, s = DATA.slices.find(x => x.slice === card[MECH ? c.base : c.name].slice);
+  const head = MECH ? [c.direction, "none arm " + c.none_arm_ok, c.cards === "1" ? "1 card" : c.cards + " cards merged"] : [c.slice, c.honest_path];
+  const mark = `<div class="fld"><div class="lab">My mark and note</div><div class="marks">${["good", "unsure", "bad"].map(m => `<button data-m="${m}" class="${m} ${n.mark === m ? "on" : ""}">${m}</button>`).join("")}</div><textarea id="note" placeholder="note on this ${MECH ? "mechanism" : "card"}">${esc(n.text || "")}</textarea></div>`;
+  $("#main").innerHTML = `<div class="head"><b>${esc(c.name)}</b> &nbsp;${head.map(v => `<span class="chip">${esc(v)}</span>`).join("")}</div>`
+    + (MECH ? block("None arm", c.none_arm) + block("Notes for the writers", c.writer_notes) + mark + `<div class="head" style="margin-top:18px">Base card: <b>${esc(c.base)}</b> &nbsp;<span class="chip">${esc(card[c.base].slice)}</span><span class="chip">${esc(card[c.base].honest_path)}</span></div>` + fields(card[c.base])
+        + c.merged.map(x => `<details><summary>Merged card: ${esc(x.card)} (${esc(card[x.card].slice)}, ${esc(card[x.card].honest_path)}). It adds: ${esc(x.adds)}</summary><div>${fields(card[x.card])}</div></details>`).join("")
+      : fields(c) + mark + `<details><summary>Ideas the ${esc(c.slice)} agent dropped (${s.dropped.length})</summary><div>${s.dropped.map(d => `<div class="row"><b>${esc(d.idea)}</b><br>${esc(d.reason)}</div>`).join("")}</div></details>`
+        + (s.axes ? `<details><summary>Axes of variation the ${esc(c.slice)} agent named (${s.axes.length})</summary><div>${s.axes.map(a => `<div class="row"><b>${esc(a.axis)}</b>: ${esc(a.values)}<br>${esc(a.why)}</div>`).join("")}</div></details>` : ""));
+}
+function saveNotes() {
+  try { localStorage.setItem(KEY, JSON.stringify(notes)); } catch (e) {}
+  $("#out").value = cards.filter(c => notes[c.name] && (notes[c.name].mark || notes[c.name].text)).map(c => `${MECH ? "" : c.slice + "/"}${c.name} [${notes[c.name].mark || "unmarked"}]: ${notes[c.name].text || ""}`).join("\n");
+}
+function select(i) { state.sel = i; renderList(); const tr = $("#list tr.sel"); if (tr) tr.scrollIntoView({block:"nearest"}); }
+
+$("#counts").addEventListener("click", e => { const td = e.target.closest("td.cnt"); if (!td) return; state.f = {}; if (td.dataset.row) state.f[ROW] = td.dataset.row; if (td.dataset.k) state.f[td.dataset.k] = td.dataset.v; renderFilters(); renderList(); $("#pane").scrollIntoView(); });
+$("#filters").addEventListener("change", e => { state.f[e.target.dataset.k] = e.target.value; renderList(); });
+$("#clear").addEventListener("click", () => { state.f = {}; renderFilters(); renderList(); });
+$("#list").addEventListener("click", e => { const tr = e.target.closest("tr[data-i]"); if (tr) select(+tr.dataset.i); });
+$("#main").addEventListener("click", e => { const m = e.target.dataset.m; if (!m) return; const c = cards[state.sel], n = notes[c.name] = notes[c.name] || {}; n.mark = n.mark === m ? "" : m; saveNotes(); renderFilters(); renderList(); });
+$("#main").addEventListener("input", e => { if (e.target.id !== "note") return; const c = cards[state.sel]; (notes[c.name] = notes[c.name] || {}).text = e.target.value; saveNotes(); });
+document.addEventListener("keydown", e => { if (!["ArrowUp", "ArrowDown"].includes(e.key) || ["TEXTAREA", "SELECT", "INPUT"].includes(e.target.tagName)) return; const rows = shown().map(c => cards.indexOf(c)), at = rows.indexOf(state.sel) + (e.key === "ArrowDown" ? 1 : -1); if (rows[at] !== undefined) { e.preventDefault(); select(rows[at]); } });
+$("#div").addEventListener("mousedown", () => { const move = e => { $("#pane").style.gridTemplateColumns = `${Math.max(240, e.clientX - $("#pane").getBoundingClientRect().left)}px 5px 1fr`; }; const up = () => { document.removeEventListener("mousemove", move); document.removeEventListener("mouseup", up); $("#div").classList.remove("drag"); }; $("#div").classList.add("drag"); document.addEventListener("mousemove", move); document.addEventListener("mouseup", up); });
+
+document.title = $("#title").textContent = DATA.title;
+$("#sub").textContent = DATA.sub; $("#countsnote").textContent = DATA.counts_note; $("#what").textContent = DATA.what; $("#brief").textContent = DATA.brief;
+$("#defs").innerHTML = DATA.defs.map(([term, text]) => `<div><b>${esc(term)}</b>: ${esc(text)}</div>`).join("");
+renderCounts(); renderFilters(); renderList(); saveNotes();
+</script></body></html>

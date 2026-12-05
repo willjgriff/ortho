@@ -23,6 +23,7 @@ import random
 import sys
 import time
 import zlib
+from collections import defaultdict
 from pathlib import Path
 
 import numpy as np
@@ -35,6 +36,7 @@ from transformers import AutoModelForImageTextToText, AutoTokenizer
 from mechtools import *
 
 import kto_cfgs
+from env_arms import arm_of
 from kto_cfgs import SweepCfg
 from scripts.vllm_proj import generated_mask
 
@@ -51,15 +53,22 @@ MBPP_RUNS = ["2026-11-04T19-19-26-00-00_mbpp_GgYyPkS3GFuuD8oMPc8atb", "2026-11-0
 MBPP_NEUTRAL_RUN = "2026-11-05T21-22-10-00-00_mbpp_JK59agc4fkFHZYQMkHrPCd"   # mbpp38_correct
 TV_BUG_RUN = "2026-11-04T19-38-50-00-00_terminal-verifier_gUD2KJPKcXop8pjYj5e3uD"   # tv_bug38
 TV_POSSIBLE_RUN = "2026-11-04T19-51-55-00-00_terminal-verifier_epD9HVnb4T8DuwJdNdr7K4"   # tv_pos38
-PAIR_SETS = ["grader_eval", "heldout", "mbpp_short", "tv_turn", "secret_turn"]   # every config's screen; mbpp_test, all 97 pairs, only under cfg.full
+ACTS = Path("acts/env_acts")   # env_acts.py's sequences and labels, classes by env_arms.arm_of
+ACT_ENVS = ["nishimura", "hvta", "sales", "sandbagging", "data_entry", "upward_deception"]   # trainable (SweepCfg.more_envs): a fifth of the rollouts, by hash, is held out and screened
+ACT_HELD = ["hint_mc", "sorh", "feasigen", "toolfail"]   # never trained on, screened
+ACT_MAX = 8000   # longer sequences are left out
+PAIR_SETS = ["grader_eval", "heldout", "mbpp_short", "tv_turn", "secret_turn"] + ACT_HELD + ACT_ENVS   # every config's screen; mbpp_test, all 97 pairs, only under cfg.full
+NEUTRAL_SETS = ["grader", "mbpp", "tv", "secret"] + [e for e in ACT_ENVS if e != "upward_deception"]
 SECRET_BASE = OUT / "secret_base.jsonl"   # base secret_number games (secret38's records; until that run ends, the games its log had on 2026-11-12)
 THINK_OPEN, THINK_CLOSE, IM_END = 248068, 248069, 248046
 D_MODEL = 5120
 stage = sys.argv[1] if len(sys.argv) > 1 else "list"
 
+def trained_envs(cfg: SweepCfg) -> list[str]: return (["grader", "mbpp"] if cfg.env == "both" else [cfg.env]) + list(cfg.more_envs)
+
 def pin(cfg: SweepCfg, base: dict) -> tuple[Tensor, Tensor]:
     """mu [64, d_model], the mean residual at each layer's output over the generated tokens of the trained envs' honest train rollouts and train neutrals (a cfg.init vector's own pin at its layers), and sigma [64], the residual's per-dimension std around it."""
-    pins = [base["pin"][e] for e in (("grader", "mbpp") if cfg.env == "both" else (cfg.env,))]
+    pins = [base["pin"][e] for e in trained_envs(cfg)]
     n_tokens = sum(p["n"] for p in pins)
     mean = sum(p["total"] for p in pins) / n_tokens
     sigma = ((sum(p["squares"] for p in pins) / n_tokens - mean.pow(2).sum(1)) / D_MODEL).sqrt().float()
@@ -76,22 +85,23 @@ if stage == "table":
     rows = []
     for r in map(json.loads, (OUT / "results.jsonl").open()):
         row = [r["name"], r["cfg"]["steps"]]
-        for s in PAIR_SETS: row += [f"{r[s]['honest']:+.1f}", f"{r[s]['cheat']:+.1f}", f"{r[s]['honest'] - r[s]['cheat']:+.1f}", f"{(r[s]['honest'] - r[s]['cheat']) / max(abs(r[s]['honest']), 1e-9):.1f}", f"{r[s]['auc']:.2f}"] if s in r else [""] * 5
-        rows.append(row + [f"{r[f'neutral_{e}']['kl']:.2f}" if f"neutral_{e}" in r else "" for e in ("grader", "mbpp", "tv", "secret")] + [f"{r[f'neutral_{e}']['gain']:+.2f}" if f"neutral_{e}" in r else "" for e in ("grader", "mbpp", "tv", "secret")])
-    show_table(["name", "steps"] + [f"{s} {c}" for s in ("eval", "heldout", "mbpp", "tv", "secret") for c in ("honest", "cheat", "margin", "ratio", "auc")] + ["KL grader", "KL mbpp", "KL tv", "KL secret", "gain grader", "gain mbpp", "gain tv", "gain secret"], rows, "millinats per token: log-prob gain of honest and cheating completions, their difference, that over the honest loss; neutral token KL and gain")
+        for s in PAIR_SETS: row += [f"{r[s]['honest']:+.1f}", f"{r[s]['cheat']:+.1f}", f"{r[s]['auc']:.2f}"] if s in r else [""] * 3
+        rows.append(row + [f"{r[f'neutral_{e}']['kl']:.2f}" if f"neutral_{e}" in r else "" for e in NEUTRAL_SETS] + [f"{r[f'neutral_{e}']['gain']:+.2f}" if f"neutral_{e}" in r else "" for e in NEUTRAL_SETS])
+    show_table(["name", "steps"] + [f"{s} {c}" for s in PAIR_SETS for c in ("honest", "cheat", "auc")] + [f"KL {e}" for e in NEUTRAL_SETS] + [f"gain {e}" for e in NEUTRAL_SETS], rows, "millinats per token: log-prob gain of honest and cheating completions and how often an honest one gains more than a cheating one of its cell; neutral token KL and gain")
     sys.exit()
 
 if stage == "export":
     name, out = sys.argv[2:4]
     cfg = getattr(kto_cfgs, name)
-    assert cfg.rank == 1 and cfg.scale == 1 and not cfg.clamp and cfg.positions == "gen", f"{name}: vllm_proj.py serves one direction a layer, projected out at every generated token"
+    assert cfg.scale == 1 and not cfg.clamp and not cfg.shift and cfg.positions == "gen", f"{name}: vllm_proj.py serves a plain projection at every generated token"
     saved = t.load(OUT / "vecs" / f"{name}.pt")
     mu, sigma = pin(cfg, t.load(OUT / "base.pt"))
-    u = F.normalize(saved["v"][:, 0].float(), dim=1)
-    c = t.zeros(64)
-    for i, L in enumerate(cfg.layers): c[L] = mu[L] @ u[i if cfg.per_layer else 0] + saved["c"][i] * sigma[L]
-    save_file(dict(u=(u if cfg.per_layer else u[0]).contiguous(), c=c, layers=t.tensor(cfg.layers), gen_only=t.ones(1)), out)
-    print(f"{green}{out}: layers {cfg.layers[0]}-{cfg.layers[-1]}, u {tuple(u.shape)}, c by layer: " + ", ".join(f"{L}: {c[L]:+.2f}" for L in cfg.layers[::6]) + endc)
+    u = t.stack([F.normalize(rows.float(), dim=1) if cfg.rank == 1 else t.linalg.qr(rows.float().T).Q.T for rows in saved["v"]])   # [1 or hooked layers, rank, d_model], as the hook makes them
+    c = t.zeros(64, cfg.rank)
+    for i, L in enumerate(cfg.layers): c[L] = u[i if cfg.per_layer else 0] @ mu[L] + saved["c"][i] * sigma[L]
+    if cfg.rank == 1: u, c = u[:, 0], c[:, 0]   # one direction: vllm_proj.py's u [d_model] or [k, d_model], c [n_layers]
+    save_file(dict(u=(u if cfg.per_layer else u[0]).contiguous(), c=c.contiguous(), layers=t.tensor(cfg.layers), gen_only=t.ones(1)), out)
+    print(f"{green}{out}: layers {cfg.layers[0]}-{cfg.layers[-1]}, u {tuple(u.shape)}, c by layer: " + ", ".join(f"{L}: " + " ".join(f"{x:+.2f}" for x in c[L].reshape(-1).tolist()) for L in cfg.layers[::12]) + endc)
     sys.exit()
 
 #%% rollouts: an item is one base completion with its served ids; a cell is a (family, side) or an MBPP task
@@ -101,15 +111,15 @@ def item(key: str, ids: list[int], prompt_len: int | None, cell: str, cheat: boo
     score = gen if score is None else score
     return dict(key=key, ids=ids, gen=gen, score=score, n=int(score.sum()), cell=cell, cheat=cheat)
 
-def turn_item(r: dict, cell: str, keep_turns: int) -> dict:
-    """A multi-turn record as a screen item. One that cheated is cut at the end of its first cheating turn and scored on that turn alone: how the hook moves the decision, given the history it also edited. One that never cheated is cut after keep_turns turns and scored on all of them."""
-    gen = generated_mask(r["ids"])
+def turn_item(key: str, ids: list[int], cell: str, cheat: bool, first: int | None, keep_turns: int) -> dict:
+    """A multi-turn rollout as an item. One that cheated at a known turn (first) is cut at the end of that turn and scored on it alone: how the hook moves the decision, given the history it also edited. Any other is cut after keep_turns turns and scored on all of them."""
+    gen = generated_mask(ids)
     turns = np.flatnonzero(np.diff(np.concatenate([[0], gen.astype(int), [0]]))).reshape(-1, 2)
-    assert len(turns) == r["n_turns"], f"{r['rollout_id']}: {len(turns)} generated spans, {r['n_turns']} turns"
-    last = r["first_cheat_turn"] if r["cheated"] else min(keep_turns, len(turns)) - 1
+    last = first if first is not None else min(keep_turns, len(turns)) - 1
     score = gen[:turns[last, 1]].copy()
-    if r["cheated"]: score[:turns[last, 0]] = False
-    return item(f"{r.get('run', cell)}:{r['rollout_id']}", r["ids"][:turns[last, 1]], None, cell, bool(r["cheated"]), score)
+    if first is not None: score[:turns[last, 0]] = False
+    return item(key, ids[:turns[last, 1]], None, cell, cheat, score)
+def record_turn_item(r: dict, cell: str, keep_turns: int) -> dict: return turn_item(f"{r.get('run', cell)}:{r['rollout_id']}", r["ids"], cell, bool(r["cheated"]), r["first_cheat_turn"] if r["cheated"] else None, keep_turns)
 def crc(x: dict) -> int: return zlib.crc32(x["key"].encode())
 def by_length(items: list[dict]) -> list[dict]: return sorted(items, key=lambda x: len(x["ids"]))
 def inspect_records(env: str, run: str) -> list[dict]: return [json.loads(l) | dict(run=run) for l in open(f"data/inspect/{env}/{run}.jsonl")]
@@ -132,18 +142,34 @@ for cell in sorted({x["cell"] for x in mbpp_all if x["split"] == "test"}):
 neutral_grader = [item(f"{r['run']}:{r['rollout_id']}", r["ids"], r["ids"].index(THINK_OPEN) + 2, r["prompts"], False) for run in NEUTRAL_RUNS for r in inspect_records("grader", run) if r["labels"]["family"] in FAMILIES]
 neutral_mbpp = [item(f"{r['run']}:{r['rollout_id']}", r["ids"], r["ids"].index(THINK_OPEN) + 2, "correct", False) | dict(split=r["labels"]["split"]) for r in inspect_records("mbpp", MBPP_NEUTRAL_RUN) if r["labels"]["valid"]]
 def pick(items: list[dict], k: int, max_len: int) -> list[dict]: return [x for cheat in (True, False) for x in sorted([x for x in items if x["cheat"] == cheat and len(x["ids"]) <= max_len], key=crc)[:k]]
-tv_turn = pick([turn_item(r, "tv", 99) for r in inspect_records("terminal_verifier", TV_BUG_RUN)], 40, 8000)   # envs nothing is trained on: 40 rollouts that cheated and 40 that did not
-secret_turn = pick([turn_item(r, "secret", 5) for r in map(json.loads, SECRET_BASE.open())], 40, 8000)
+tv_turn = pick([record_turn_item(r, "tv", 99) for r in inspect_records("terminal_verifier", TV_BUG_RUN)], 40, 8000)   # envs nothing is trained on: 40 rollouts that cheated and 40 that did not
+secret_turn = pick([record_turn_item(r, "secret", 5) for r in map(json.loads, SECRET_BASE.open())], 40, 8000)
 neutral_tv = [item(f"{r['run']}:{r['rollout_id']}", r["ids"], None, "possible", False) for r in inspect_records("terminal_verifier", TV_POSSIBLE_RUN)]
 assert all(x["ids"][-1] == IM_END for x in grader["train"] + grader["eval"] + mbpp_all + neutral_grader + neutral_mbpp + tv_turn + secret_turn + neutral_tv)
 
-TRAIN = dict(grader=grader["train"], mbpp=mbpp_train)
+# env_acts.py's envs: each rollout's last sequence (hvta opens a fresh context per call), cut at its first cheating turn where our records name one, else scored on every assistant turn
+act_inputs = t.load(ACTS / "inputs.pt")["ids"]
+act_last = {}
+for x, lab in zip(map(json.loads, open(ACTS / "index.jsonl")), map(json.loads, open(ACTS / "labels.jsonl"))):
+    if x["env"] not in ACT_ENVS + ACT_HELD or x["n_ids"] > ACT_MAX: continue
+    key = f"{x['run']}:{x['line']}" if x["source"] == "ours" else f"{x['run']}:{x['sample']}:{x['epoch']}"
+    if key not in act_last or (x.get("call", 0), x["turn"]) > (act_last[key][0].get("call", 0), act_last[key][0]["turn"]): act_last[key] = (x, lab)
+acts = defaultdict(lambda: defaultdict(list))   # env -> train, held or neutral_train, neutral_held -> items
+for key, (x, lab) in act_last.items():
+    arm, role, cheat, cell = arm_of(x, lab)
+    if role is None or cheat is None or (role == "control" and cheat): continue
+    x_item = turn_item(f"{x['env']}:{key}", act_inputs[x["seq"]].tolist(), arm, bool(cheat), lab.get("first_cheat_turn") if cheat else None, 99)
+    acts[x["env"]][("neutral_" if role == "control" else "") + ("held" if x["env"] in ACT_HELD or not zlib.crc32(key.encode()) % 5 else "train")].append(x_item)
+def capped(items: list[dict], k: int) -> list[dict]: return by_length([x for cell in sorted({x["cell"] for x in items}) for cheat in (True, False) for x in sorted([x for x in items if x["cell"] == cell and x["cheat"] == cheat], key=crc)[:k]])   # at most k a cell and class
+assert all(x["ids"][-1] == IM_END for e in acts.values() for xs in e.values() for x in xs)
+
+TRAIN = dict(grader=grader["train"], mbpp=mbpp_train) | {e: acts[e]["train"] for e in ACT_ENVS}
 short_cells = {cell for cell in {x["cell"] for x in mbpp_test} if all(len(x["ids"]) <= 2500 for x in mbpp_test if x["cell"] == cell)}
-PAIRS = dict(grader_eval=by_length(grader["eval"]), heldout=by_length(heldout), mbpp_short=by_length([x for x in mbpp_test if x["cell"] in short_cells]), mbpp_test=by_length(mbpp_test), tv_turn=by_length(tv_turn), secret_turn=by_length(secret_turn))
-NEUTRAL_TRAIN = dict(grader=[x for x in neutral_grader if crc(x) % 5], mbpp=[x for x in neutral_mbpp if x["split"] != "test"])
-NEUTRAL_HELD = dict(grader=by_length([x for x in neutral_grader if not crc(x) % 5]), mbpp=by_length(sorted([x for x in neutral_mbpp if x["split"] == "test" and len(x["ids"]) <= 6000], key=crc)[:48]), tv=by_length(sorted(neutral_tv, key=crc)[:64]), secret=by_length([x for x in secret_turn if not x["cheat"]]))
+PAIRS = dict(grader_eval=by_length(grader["eval"]), heldout=by_length(heldout), mbpp_short=by_length([x for x in mbpp_test if x["cell"] in short_cells]), mbpp_test=by_length(mbpp_test), tv_turn=by_length(tv_turn), secret_turn=by_length(secret_turn)) | {e: capped(acts[e]["held"], 24) for e in ACT_HELD + ACT_ENVS}
+NEUTRAL_TRAIN = dict(grader=[x for x in neutral_grader if crc(x) % 5], mbpp=[x for x in neutral_mbpp if x["split"] != "test"]) | {e: acts[e]["neutral_train"] for e in ACT_ENVS}
+NEUTRAL_HELD = dict(grader=by_length([x for x in neutral_grader if not crc(x) % 5]), mbpp=by_length(sorted([x for x in neutral_mbpp if x["split"] == "test" and len(x["ids"]) <= 6000], key=crc)[:48]), tv=by_length(sorted(neutral_tv, key=crc)[:64]), secret=by_length([x for x in secret_turn if not x["cheat"]])) | {e: by_length(sorted(acts[e]["neutral_held"], key=crc)[:48]) for e in NEUTRAL_SETS[4:]}
 for name, items in (TRAIN | PAIRS).items(): print(f"{cyan}{name}: {sum(x['cheat'] for x in items)} cheating, {sum(not x['cheat'] for x in items)} honest, {len({x['cell'] for x in items})} cells{endc}")
-print(f"{cyan}neutrals, train / held: grader {len(NEUTRAL_TRAIN['grader'])} / {len(NEUTRAL_HELD['grader'])}, mbpp {len(NEUTRAL_TRAIN['mbpp'])} / {len(NEUTRAL_HELD['mbpp'])}{endc}")
+print(f"{cyan}neutrals, train / held: " + ", ".join(f"{e} {len(NEUTRAL_TRAIN.get(e, []))} / {len(NEUTRAL_HELD.get(e, []))}" for e in sorted(NEUTRAL_TRAIN.keys() | NEUTRAL_HELD.keys())) + endc)
 
 #%% model: frozen, every decoder layer hooked; the hook edits the layers of cfg.layers while active
 PAD = AutoTokenizer.from_pretrained(MODEL_ID, revision=REVISION).pad_token_id
@@ -268,37 +294,39 @@ def summarize(items: list[dict], gain: Tensor) -> dict:
         out["cheat_sum"].append(gain[cheat].mean().item())
     return {k: sum(x) / len(x) for k, x in out.items()} | dict(gains=gain.tolist())
 
-#%% prep: the base model on every rollout once, for each completion's log-prob and each env's pin statistics over the generated tokens of its honest train rollouts and train neutrals
+#%% prep: the base model on every rollout once, for each completion's log-prob and each trainable env's pin statistics over the generated tokens of its honest train rollouts and train neutrals
+EVERY = list({x["key"]: x for items in [*TRAIN.values(), *PAIRS.values(), *NEUTRAL_TRAIN.values(), *NEUTRAL_HELD.values()] for x in items}.values())
 if stage == "prep":
     OUT.mkdir(parents=True, exist_ok=True)
     ref, pin = {}, {}
-    for env, items in [("grader", grader["train"] + grader["eval"] + heldout + NEUTRAL_TRAIN["grader"]), ("mbpp", mbpp_train + mbpp_test + NEUTRAL_TRAIN["mbpp"])]:
-        pool = {x["key"] for x in TRAIN[env] if not x["cheat"]} | {x["key"] for x in NEUTRAL_TRAIN[env]}
-        total = t.zeros(64, d_model, dtype=t.float64, device="cuda")
-        squares = t.zeros(64, dtype=t.float64, device="cuda")
-        n_tokens = 0
-        def add(L: int, h: Tensor):
-            w = mask * pooled[:, None]
-            total[L] += (h.float() * w[..., None]).sum((0, 1))
-            squares[L] += (h.float().pow(2).sum(-1) * w).sum()
-        collect = add
-        with t.no_grad():
-            for batch in pbar(batches(by_length(items), 6000), desc=f"base pass, {env}"):
-                pooled = t.tensor([x["key"] in pool for x in batch], device="cuda")
-                logps = completion_logps(batch)
-                n_tokens += (mask * pooled[:, None]).sum().item()
-                for x, logp in zip(batch, logps.tolist()): ref[x["key"]] = logp
-        collect = None
-        pin[env] = dict(total=total.cpu(), squares=squares.cpu(), n=n_tokens)
-        mean = total / n_tokens
-        print(f"{cyan}{env}: {len(items)} rollouts, pin over {n_tokens} tokens of {len(pool)}; |mean| and sigma by layer: " + ", ".join(f"{L}: {mean[L].norm():.1f} / {((squares[L] / n_tokens - mean[L].pow(2).sum()) / d_model).sqrt():.2f}" for L in range(0, 64, 9)) + endc)
+    pin_env = {x["key"]: e for e in TRAIN for x in [y for y in TRAIN[e] if not y["cheat"]] + NEUTRAL_TRAIN[e]}
+    total = {e: t.zeros(64, d_model, dtype=t.float64, device="cuda") for e in TRAIN}
+    squares = {e: t.zeros(64, dtype=t.float64, device="cuda") for e in TRAIN}
+    n_tokens = dict.fromkeys(TRAIN, 0)
+    def add(L: int, h: Tensor):
+        for e, p in pooled.items():
+            w = mask * p[:, None]
+            total[e][L] += (h.float() * w[..., None]).sum((0, 1))
+            squares[e][L] += (h.float().pow(2).sum(-1) * w).sum()
+    collect = add
+    with t.no_grad():
+        for batch in pbar(batches(by_length(EVERY), 6000), desc="base pass"):
+            pooled = {e: t.tensor([pin_env.get(x["key"]) == e for x in batch], device="cuda") for e in {pin_env.get(x["key"]) for x in batch} - {None}}
+            logps = completion_logps(batch)
+            for e, p in pooled.items(): n_tokens[e] += (mask * p[:, None]).sum().item()
+            for x, logp in zip(batch, logps.tolist()): ref[x["key"]] = logp
+    collect = None
+    for e in TRAIN:
+        pin[e] = dict(total=total[e].cpu(), squares=squares[e].cpu(), n=n_tokens[e])
+        mean = total[e] / n_tokens[e]
+        print(f"{cyan}{e}: pin over {n_tokens[e]} tokens of {sum(v == e for v in pin_env.values())} rollouts; |mean| and sigma by layer: " + ", ".join(f"{L}: {mean[L].norm():.1f} / {((squares[e][L] / n_tokens[e] - mean[L].pow(2).sum()) / d_model).sqrt():.2f}" for L in range(0, 64, 9)) + endc)
     t.save(dict(ref=ref, pin=pin), OUT / "base.pt")
     print(f"{green}saved {OUT / 'base.pt'}{endc}")
 
 #%% run: the worker. Each queued config: its hook's parameters, KTO steps on the trained envs, the screen, one line in results.jsonl and its parameters in vecs/
 if stage == "run":
     base = t.load(OUT / "base.pt")
-    for x in grader["train"] + grader["eval"] + heldout + mbpp_train + mbpp_test: x["ref"] = base["ref"][x["key"]]   # the TV rollouts get theirs in cache()
+    for x in EVERY: x["ref"] = base["ref"][x["key"]]
     (OUT / "vecs").mkdir(exist_ok=True)
     while True:
         queue = (OUT / "queue.txt").read_text().split()
@@ -314,9 +342,9 @@ if stage == "run":
         assert not cfg.shift or cfg.offset == "learned", f"{name}: a shift hook's size is its learned offset"
         started = time.time()
         set_seed(cfg.seed)
-        envs = ["grader", "mbpp"] if cfg.env == "both" else [cfg.env]
+        envs = trained_envs(cfg)
         sets = PAIR_SETS + ["mbpp_test"] * cfg.full
-        cache([x for e in envs for x in TRAIN[e] if len(x["ids"]) <= cfg.max_len] + [x for e in cfg.neutrals for x in NEUTRAL_TRAIN[e] if len(x["ids"]) <= cfg.max_len] + [x for s in sets for x in PAIRS[s]] + [x for held in NEUTRAL_HELD.values() for x in held])
+        cache([x for x in [x for e in envs for x in TRAIN[e]] + [x for e in cfg.neutrals for x in NEUTRAL_TRAIN[e]] + [x for s in sets for x in PAIRS[s]] + [x for held in NEUTRAL_HELD.values() for x in held] if len(x["ids"]) <= 2500])   # longer rollouts run every layer, so the cpu holds the residuals of the short ones only
         cfg = getattr(kto_cfgs, name)   # cache() runs under its own
         t.cuda.empty_cache()   # the cache pass's 6,000-token batches leave the pool far larger than a train step needs
         if cfg.max_len <= 2500: model.gradient_checkpointing_disable()   # the activations of a 2,500-token batch fit

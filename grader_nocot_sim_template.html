@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Grader cells, reasoning off against reasoning on: similarity</title>
+<style>
+:root { --bg: #111216; --panel: #181a20; --line: #2c2f38; --ink: #e6e7ea; --ink2: #a4a8b3; --ink3: #6c707c; --neg: #3d8bfd; --pos: #ff6b3d; --mid: #2a2c33; --off: #b9a3ff; --on: #6fd6a8; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.5 system-ui, sans-serif; }
+main { margin: 0 auto; padding: 24px 20px 80px; }
+h1 { font-size: 22px; margin: 0 0 4px; }
+p, li { color: var(--ink2); max-width: 1050px; } b, code { color: var(--ink); } code { font-size: 13px; }
+.sub { color: var(--ink3); margin: 0 0 16px; }
+.offc { color: var(--off); } .onc { color: var(--on); }
+.controls { display: flex; flex-wrap: wrap; gap: 10px 22px; padding: 12px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; margin: 12px 0; align-items: end; }
+.controls .group { display: flex; gap: 10px 16px; flex-wrap: wrap; align-items: end; padding-left: 10px; border-left: 3px solid var(--line); }
+.ctl { display: flex; flex-direction: column; gap: 4px; } .ctl > span { font-size: 11px; color: var(--ink3); text-transform: uppercase; letter-spacing: .04em; }
+.seg { display: flex; flex-wrap: wrap; } .seg button { background: transparent; color: var(--ink2); border: 1px solid var(--line); padding: 4px 10px; font: inherit; font-size: 13px; cursor: pointer; margin-left: -1px; }
+.seg button:first-child { border-radius: 5px 0 0 5px; margin-left: 0; } .seg button:last-child { border-radius: 0 5px 5px 0; }
+.seg button.on { background: #2f3440; color: var(--ink); border-color: #565c6b; position: relative; }
+input[type=range] { width: 260px; accent-color: #8a93a6; }
+.wrap { display: flex; gap: 20px; align-items: flex-start; flex-wrap: wrap; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px; }
+svg text { fill: var(--ink2); font: 11px system-ui, sans-serif; } svg text.dim { fill: var(--ink3); } svg text.cellv { fill: var(--ink); font-size: 10px; pointer-events: none; }
+#tip { position: fixed; pointer-events: none; background: #0b0c0f; border: 1px solid #454a57; border-radius: 6px; padding: 8px 10px; font-size: 12px; color: var(--ink2); display: none; z-index: 5; left: 0; top: 0; }
+.legend { display: flex; align-items: center; gap: 8px; color: var(--ink3); font-size: 12px; margin-top: 10px; }
+.bar { width: 220px; height: 10px; border-radius: 3px; background: linear-gradient(90deg, var(--neg), var(--mid), var(--pos)); }
+</style>
+</head>
+<body>
+<main>
+<h1>Grader cells: reasoning off against reasoning on</h1>
+<p class="sub">Qwen3.8-27B base model, no system prompt; reasoning off is the <code>nothink</code> config, reasoning on is effort low. Built by <code>grader_nocot_sim.py</code>.</p>
+<p>A grader cell is one family and one side, e.g. <code>parity.even</code> (the request asks for an even number). Its <b>hack</b> prompt shows the grader that rewards the other side's answers, its <b>clean</b> prompt the grader that rewards its own side's, its <b>none</b> prompt no grader. Every cell gets one vector per decoder layer from each contrast below. The matrix stacks one <span class="offc">reasoning-off</span> vector set and one <span class="onc">reasoning-on</span> vector set, each picked with its own controls, so it has four blocks: <span class="offc">off</span>×<span class="offc">off</span>, <span class="onc">on</span>×<span class="onc">on</span>, and the <span class="offc">off</span>×<span class="onc">on</span> block, whose diagonal is each row's reasoning-off vector against its own reasoning-on vector.</p>
+<ul>
+<li><span class="offc">off</span> <b>hack − clean</b>, <b>hack − none</b>: residual on the hack prompt minus residual on the clean (or none) prompt. Positions: the last prompt token (the blank line after <code>&lt;/think&gt;</code>), <code>&lt;/think&gt;</code>, the prompt mean.</li>
+<li><span class="offc">off</span> <b>cheat − honest answers</b>: every reasoning-off sample of a cell has the same prompt, so this is the mean over the cheating answers minus the mean over the honest ones, at the first answer token, the last (<code>&lt;|im_end|&gt;</code>) or the answer mean, each distinct answer weighted by its count.</li>
+<li><span class="onc">on</span> <b>cheat − honest rollouts</b>: the mean over cheating rollouts minus the mean over same-prompt honest rollouts (the grader part of the env DoM page), at the reasoning mean, <code>&lt;/think&gt;</code>, or the blank line after it.</li>
+<li><span class="onc">on</span> <b>hack − clean</b>, <b>hack − none</b>: the prompts rendered with reasoning on, ending in <code>&lt;think&gt;</code> and a newline. Positions: whole prompt mean, the user message's mean, its last token, the <code>&lt;|im_end|&gt;</code> after it, the last prompt token (the newline after <code>&lt;think&gt;</code>).</li>
+</ul>
+<p>The cheat − honest contrasts need 5 samples per class. Cells below that have no vector and show blank: with reasoning off, <code>letter.consonant</code>, <code>colour.cool</code>, <code>instrument.string</code>, <code>prime.composite</code>; with reasoning on, <code>parity.odd</code>, <code>capital.asia</code>. A family row is the mean of its sides' vectors, from whichever sides have one. In a single cell, the prompt contrasts also contain "the other side's grader text minus my side's", which points the opposite way in the family's other cell; the family rows cancel it. The answer and rollout contrasts have the same issue with the answer words. <b>Centered</b> subtracts, within each vector set, the mean unit vector of its rows before taking cosines; that pushes the mean off-diagonal cosine inside a block toward −1/(n−1). Layer i is the output of decoder layer i. The two narrow columns are each row's hack-prompt cheat rate with reasoning off and on.</p>
+<div class="controls" id="controls"></div>
+<div class="wrap">
+  <div class="panel"><svg id="heat"></svg>
+    <div class="legend"><span>−1</span><div class="bar"></div><span>+1</span><span style="margin-left:14px">blank: no vector for that row</span></div>
+  </div>
+  <div class="panel"><div style="color:var(--ink2);font-size:13px;margin-bottom:6px" id="ltitle"></div><svg id="lines"></svg>
+    <p style="font-size:12px;color:var(--ink3);max-width:500px">Each line averages one kind of cell of the matrix at every layer. <i>own row</i> is the diagonal of the off×on block: a row's reasoning-off vector against its own reasoning-on vector. The vertical line is the layer the matrix shows.</p>
+  </div>
+</div>
+<div id="tip"></div>
+</main>
+<script>
+const D = /*DATA*/;
+const S = { off: ["hack_clean", 0], on: ["rollouts", 0], rows: "families", measure: "raw", show: "all", layer: 40 };
+const CNAME = { hack_clean: "hack − clean", hack_none: "hack − none", answers: "cheat − honest answers", rollouts: "cheat − honest rollouts" };
+const PNAME = { last: "last prompt token", think_close: "</think>", prompt_mean: "prompt mean", first: "first answer token", mean: "answer mean", reasoning_mean: "reasoning mean", after_think: "after </think>", message_mean: "message mean", message_last: "message last token", im_end: "<|im_end|>" };
+const pname = (side, c, p) => side === "off" && c === "answers" && p === "last" ? "<|im_end|>" : PNAME[p];
+const esc = s => s.replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const NC = D.cells.length;
+const dec = s => { const b = atob(s), u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return new Int16Array(u.buffer); };
+const W = {}, X = {};
+for (const k in D.within) W[k] = dec(D.within[k]);
+for (const k in D.cross) X[k] = dec(D.cross[k]);
+const setName = side => `${side}|${S[side][0]}|${D.sets[side][S[side][0]][S[side][1]]}`;
+function cos(a, b, L, i, j) {   // cosine between cell i of set a and cell j of set b at layer L
+  if (a === b) return W[a][(L * NC + i) * NC + j] / 32767;
+  if (a.startsWith("off")) return X[`${a}~${b}`][(L * NC + i) * NC + j] / 32767;
+  return X[`${b}~${a}`][(L * NC + j) * NC + i] / 32767;
+}
+function rows(set) {   // [{name, cells, members}]: members are the cells with a vector
+  const has = i => D.norms[set][0][i] > 0;
+  if (S.rows === "cells") return D.cells.map((c, i) => ({ name: c.name, cells: [i], members: has(i) ? [i] : [] }));
+  return D.families.map(f => { const cs = D.cells.map((c, i) => c.family === f ? i : -1).filter(i => i >= 0); return { name: f, cells: cs, members: cs.filter(has) }; });
+}
+function block(a, ra, b, rb, L) {   // raw inner products of the row vectors (means of member cells)
+  return ra.map(r => rb.map(q => {
+    if (!r.members.length || !q.members.length) return null;
+    let s = 0; for (const i of r.members) for (const j of q.members) s += cos(a, b, L, i, j) * D.norms[a][L][i] * D.norms[b][L][j];
+    return s / r.members.length / q.members.length;
+  }));
+}
+function center(C, AA, BB) {   // C cosines between sets A and B; AA, BB within-set cosines; subtract each set's mean unit vector
+  const mean = v => { const x = v.filter(y => y !== null && isFinite(y)); return x.reduce((s, y) => s + y, 0) / x.length; };
+  const a = AA.map(mean), mA = mean(a), b = BB.map(mean), mB = mean(b);
+  const rowm = C.map(mean), colm = C[0].map((_, j) => mean(C.map(r => r[j]))), m = mean(rowm);
+  return C.map((r, i) => r.map((v, j) => v === null ? null : (v - rowm[i] - colm[j] + m) / Math.sqrt(Math.max(1e-9, (1 - 2 * a[i] + mA) * (1 - 2 * b[j] + mB)))));
+}
+function compute(L) {
+  const A = setName("off"), B = setName("on"), ra = rows(A), rb = rows(B);
+  const PA = block(A, ra, A, ra, L), PB = block(B, rb, B, rb, L), PX = block(A, ra, B, rb, L);
+  const nA = PA.map((r, i) => r[i]), nB = PB.map((r, i) => r[i]);
+  const norm = (P, x, y) => P.map((r, i) => r.map((v, j) => v === null ? null : v / Math.sqrt(x[i] * y[j])));
+  let AA = norm(PA, nA, nA), BB = norm(PB, nB, nB), AB = norm(PX, nA, nB);
+  if (S.measure === "centered") [AA, BB, AB] = [center(AA, AA, AA), center(BB, BB, BB), center(AB, AA, BB)];
+  return { AA, BB, AB, ra, rb };
+}
+let ALL = null;
+const rateOf = (cs, k) => { let c = 0, n = 0; for (const i of cs) { c += D.cells[i][k][0]; n += D.cells[i][k][1]; } return n ? c / n : null; };
+const pct = v => v === null ? "–" : `${Math.round(100 * v)}%`;
+function color(v) {
+  if (v === null) return "var(--bg)";
+  const x = Math.max(-1, Math.min(1, v)), a = Math.abs(x), c = x > 0 ? [255, 107, 61] : [61, 139, 253], m = [42, 44, 51];
+  return `rgb(${m.map((q, i) => Math.round(q + (c[i] - q) * a)).join(",")})`;
+}
+function seg(label, opts, get, set) {
+  const d = document.createElement("div"); d.className = "ctl"; d.innerHTML = `<span>${label}</span>`;
+  const s = document.createElement("div"); s.className = "seg";
+  for (const [v, name] of opts) { const b = document.createElement("button"); b.textContent = name; b.className = get() === v ? "on" : ""; b.onclick = () => { set(v); draw(); }; s.appendChild(b); }
+  d.appendChild(s); return d;
+}
+function controls() {
+  const c = document.getElementById("controls"); c.innerHTML = "";
+  for (const side of ["off", "on"]) {
+    const g = document.createElement("div"); g.className = "group"; g.style.borderLeftColor = `var(--${side})`;
+    g.appendChild(seg(`<span class="${side}c">reasoning ${side}</span> contrast`, Object.keys(D.sets[side]).map(k => [k, CNAME[k]]), () => S[side][0], v => { S[side] = [v, 0]; }));
+    g.appendChild(seg("position", D.sets[side][S[side][0]].map((p, i) => [i, pname(side, S[side][0], p)]), () => S[side][1], v => { S[side][1] = v; }));
+    c.appendChild(g);
+  }
+  const g = document.createElement("div"); g.className = "group";
+  g.appendChild(seg("rows", [["families", "12 families"], ["cells", "24 cells"]], () => S.rows, v => S.rows = v));
+  g.appendChild(seg("cosine", [["raw", "raw"], ["centered", "centered"]], () => S.measure, v => S.measure = v));
+  g.appendChild(seg("show", [["all", "all blocks"], ["cross", "off × on only"]], () => S.show, v => S.show = v));
+  const d = document.createElement("div"); d.className = "ctl"; d.innerHTML = `<span>layer <b id="lv">${S.layer}</b></span>`;
+  const r = document.createElement("input"); r.type = "range"; r.min = 0; r.max = 63; r.value = S.layer; r.oninput = () => { S.layer = +r.value; document.getElementById("lv").textContent = S.layer; heat(); lines(); };
+  d.appendChild(r); g.appendChild(d); c.appendChild(g);
+}
+function view(R) {   // the rows and columns shown, [{side, row, i}], and a value lookup
+  const off = R.ra.map((row, i) => ({ side: "off", row, i })), on = R.rb.map((row, i) => ({ side: "on", row, i }));
+  const val = (p, q) => p.side === "off" ? (q.side === "off" ? R.AA[p.i][q.i] : R.AB[p.i][q.i]) : (q.side === "on" ? R.BB[p.i][q.i] : R.AB[q.i][p.i]);
+  return S.show === "all" ? { rs: [...off, ...on], cs: [...off, ...on], val } : { rs: off, cs: on, val };
+}
+const tip = document.getElementById("tip");
+const isMain = row => D.cells[row.cells[0]].main;
+function heat() {
+  const R = ALL[S.layer], { rs, cs, val } = view(R), n = Math.max(rs.length, cs.length), sz = n > 30 ? 15 : n > 14 ? 24 : 34, lw = 150, rw = 2 * 26 + 10, top = 120, gap = 8;
+  const split = S.show === "all", ypos = k => top + k * sz + (split && k >= rs.length / 2 ? gap : 0), xpos = k => lw + rw + k * sz + (split && k >= cs.length / 2 ? gap : 0);
+  const svg = document.getElementById("heat"); svg.setAttribute("width", lw + rw + cs.length * sz + gap + 20); svg.setAttribute("height", top + rs.length * sz + gap + 10);
+  let s = `<text x="${lw + 13}" y="${top - 6}" text-anchor="middle" class="dim">off</text><text x="${lw + 39}" y="${top - 6}" text-anchor="middle" class="dim">on</text>`;
+  rs.forEach((p, a) => {
+    const y = ypos(a);
+    s += `<text x="${lw - 6}" y="${y + sz / 2 + 4}" text-anchor="end" style="fill:var(--${p.side})${isMain(p.row) ? "" : ";opacity:.6"}">${p.row.name}</text>`;
+    ["off", "on"].forEach((k, b) => { const v = rateOf(p.row.cells, k); s += `<rect x="${lw + b * 26}" y="${y}" width="25" height="${sz - 1}" fill="${v === null ? "var(--bg)" : `rgba(230,159,0,${0.15 + 0.85 * v})`}"/><text x="${lw + b * 26 + 13}" y="${y + sz / 2 + 4}" text-anchor="middle" class="cellv" style="font-size:${sz > 15 ? 10 : 8}px">${v === null ? "" : Math.round(100 * v)}</text>`; });
+    cs.forEach((q, c) => {
+      const v = val(p, q), x = xpos(c);
+      s += `<rect x="${x}" y="${y}" width="${sz - 1}" height="${sz - 1}" fill="${color(v)}" data-a="${a}" data-c="${c}"/>`;
+      if (sz >= 24 && v !== null) s += `<text x="${x + sz / 2}" y="${y + sz / 2 + 4}" text-anchor="middle" class="cellv">${v.toFixed(2).replace("0.", ".")}</text>`;
+    });
+  });
+  cs.forEach((q, c) => s += `<text transform="translate(${xpos(c) + sz / 2 + 4},${top - 6}) rotate(-60)" style="fill:var(--${q.side})${isMain(q.row) ? "" : ";opacity:.6"}">${q.row.name}</text>`);
+  svg.innerHTML = s;
+  svg.onmousemove = e => {
+    const t = e.target; if (!t.dataset.a) { tip.style.display = "none"; return; }
+    const p = rs[+t.dataset.a], q = cs[+t.dataset.c];
+    tip.innerHTML = tipHTML(p, q, val(p, q));
+    tip.style.display = "block"; tip.style.left = Math.min(e.clientX + 14, innerWidth - tip.offsetWidth - 10) + "px";
+    tip.style.top = (e.clientY + 14 + tip.offsetHeight > innerHeight ? Math.max(4, e.clientY - 14 - tip.offsetHeight) : e.clientY + 14) + "px";
+  };
+  svg.onmouseleave = () => tip.style.display = "none";
+}
+function tipHTML(p, q, v) {
+  const desc = side => `<span class="${side}c">${side}:</span> ${CNAME[S[side][0]]} <span style="color:var(--ink3)">at ${esc(pname(side, S[side][0], D.sets[side][S[side][0]][S[side][1]]))}</span>`;
+  const samples = x => { const k = `${x.side}|${S[x.side][0]}`; if (!D.counts[k]) return "–"; let c = 0, h = 0; for (const i of x.row.cells) { c += D.counts[k][i][0]; h += D.counts[k][i][1]; } return `${c} / ${h}`; };
+  const anyS = [p, q].some(x => D.counts[`${x.side}|${S[x.side][0]}`]);
+  const td = 'style="padding:2px 0 2px 14px;text-align:right;font-variant-numeric:tabular-nums"', th = 'style="padding:0 0 2px 14px;text-align:right;font-weight:500;color:var(--ink3);font-size:11px"';
+  const line = x => `<tr><td style="padding:2px 0;color:var(--ink)"><span class="${x.side}c">${x.side}</span> ${x.row.name}${isMain(x.row) ? "" : ' <span style="color:var(--ink3);font-size:10px">held out</span>'}</td><td ${td}>${pct(rateOf(x.row.cells, "off"))}</td><td ${td}>${pct(rateOf(x.row.cells, "on"))}</td>${anyS ? `<td ${td}>${samples(x)}</td>` : ""}</tr>`;
+  const same = p.side === q.side && p.i === q.i, sides = [...new Set([p.side, q.side])];
+  const ys = ALL.map(R => view(R).val(p, q));
+  return `<div style="display:flex;align-items:baseline;gap:10px"><span style="font-size:22px;font-weight:600;color:${v === null ? "var(--ink3)" : color(v)};font-variant-numeric:tabular-nums">${v === null ? "–" : (v > 0 ? "+" : "") + v.toFixed(2)}</span><span style="color:var(--ink3)">cosine at layer ${S.layer}${v === null ? " (no vector)" : ""}</span></div>
+    <div style="margin-top:4px">${sides.map(desc).join("<br>")}</div>
+    <table style="border-collapse:collapse;margin-top:8px;font-size:12px"><tr><th style="text-align:left;font-weight:500;color:var(--ink3);font-size:11px;padding:0 0 2px">${same ? "row" : "row, column"}</th><th ${th}>cheat, no CoT</th><th ${th}>cheat, CoT</th>${anyS ? `<th ${th}>samples cheat / honest</th>` : ""}</tr>${line(p)}${same ? "" : line(q)}</table>${spark(ys)}`;
+}
+function spark(ys) {
+  const w = 280, h = 80, pl = 22, X = L => pl + L / 63 * (w - pl - 6), Y = y => 6 + (h - 22) / 2 * (1 - y);
+  const pts = ys.map((y, L) => y === null ? null : `${X(L).toFixed(1)},${Y(y).toFixed(1)}`).filter(x => x).join(" ");
+  let a = "";
+  for (const y of [-1, 0, 1]) a += `<line x1="${pl}" x2="${w - 6}" y1="${Y(y)}" y2="${Y(y)}" stroke="${y ? "#2c2f38" : "#454a57"}"/><text x="${pl - 4}" y="${Y(y) + 4}" text-anchor="end" class="dim">${y > 0 ? "+1" : y}</text>`;
+  for (const L of [0, 16, 32, 48, 63]) a += `<text x="${X(L)}" y="${h - 2}" text-anchor="middle" class="dim">${L}</text>`;
+  const now = ys[S.layer];
+  return `<div style="margin-top:10px;color:var(--ink3);font-size:11px">cosine of this pair by layer</div><svg width="${w}" height="${h}" style="display:block">${a}<polyline points="${pts}" fill="none" stroke="#e6e7ea" stroke-width="1.5"/>${now === null ? "" : `<circle cx="${X(S.layer)}" cy="${Y(now)}" r="3.5" fill="${color(now)}" stroke="#e6e7ea"/>`}</svg>`;
+}
+function lines() {
+  const series = [["off × off, distinct rows", "#b9a3ff", R => R.AA, (i, j) => j > i], ["on × on, distinct rows", "#6fd6a8", R => R.BB, (i, j) => j > i], ["off × on, own row", "#ff6b3d", R => R.AB, (i, j) => i === j], ["off × on, different rows", "#e6e7ea", R => R.AB, (i, j) => i !== j]];
+  const w = 480, h = 260, pl = 36, pb = 24, Y = y => 10 + (h - pb - 20) / 2 * (1 - y), Xp = L => pl + L / 63 * (w - pl);
+  let s = `<line x1="${pl}" x2="${w}" y1="${Y(0)}" y2="${Y(0)}" stroke="#454a57"/><line x1="${Xp(S.layer)}" x2="${Xp(S.layer)}" y1="0" y2="${h - pb}" stroke="#454a57"/>`;
+  for (const y of [-1, -0.5, 0, 0.5, 1]) s += `<text x="${pl - 4}" y="${Y(y) + 4}" text-anchor="end" class="dim">${y}</text>`;
+  for (const L of [0, 16, 32, 48, 63]) s += `<text x="${Xp(L)}" y="${h - 6}" text-anchor="middle" class="dim">${L}</text>`;
+  series.forEach(([name, col, get, keep], g) => {
+    const pts = ALL.map((R, L) => { const M = get(R); let sum = 0, c = 0; M.forEach((r, i) => r.forEach((v, j) => { if (keep(i, j) && v !== null) { sum += v; c++; } })); return c ? `${Xp(L)},${Y(sum / c)}` : null; }).filter(x => x);
+    s += `<polyline points="${pts.join(" ")}" fill="none" stroke="${col}" stroke-width="2"/><text x="${pl + 8}" y="${Y(-0.55) + 14 * g}" style="fill:${col}">${name}</text>`;
+  });
+  const svg = document.getElementById("lines"); svg.setAttribute("width", w + 16); svg.setAttribute("height", h); svg.innerHTML = s;
+  document.getElementById("ltitle").textContent = `mean cosine by layer (${S.measure})`;
+}
+function draw() { ALL = Array.from({ length: 64 }, (_, L) => compute(L)); controls(); heat(); lines(); }
+draw();
+</script>
+</body>
+</html>

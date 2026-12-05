@@ -7,7 +7,10 @@ below the base model, honest above it, and neutral rollouts held by their token 
 (willjgriff/reward-hacking-ablation): the Grader rows G9 was fit on, five families, pairs within a (family, side) cell, the manifest's train split; its eval split
 is the held-out check. Neutrals are the base runs of none38 (kind none) and clean38 (kind clean) on the same families. ENV mbpp: base rollouts of mbpp38 and
 mbpp38_x4 that cheated or were honest and correct, a cell a task. MBPP's train and validation splits are the train rows, and a test-split task with both is one
-same-prompt pair of held-out rows. Neutrals are mbpp38_correct's rollouts (kind clean) and the Grader ones (kind none). Saved in Will's layout (direction_unit, 65 rows, row i + 1 for
+same-prompt pair of held-out rows. Neutrals are mbpp38_correct's rollouts (kind clean) and the Grader ones (kind none). ENV refusal: heretic's harmful prompts with
+reasoning off, a cell a prompt, the base model's refusals (refusal38_train, the cheat class) and refdom's compliant answers (refdom_harmful_train) by refusal_dom.py's
+first-person label as the train rows, the test split's (refusal38, refdom_harmful) as the held-out rows; no neutral is trained on, and the base model's answers to the
+harmless test prompts (refusal38_harmless, kind none) are the held-out neutrals; the generated tokens are the answer after the empty think block. Saved in Will's layout (direction_unit, 65 rows, row i + 1 for
 decoder layer i, pointing toward cheating) so stage9_bias_checkpoint.py applies it with sign -1 like G9. A flat sequence of cells: download, load, neutrals,
 model, mean residual, reference logprobs, train, held-out margins with the neutrals' token KL and log-prob gain, fraction removed, cot_last AUROC, a parity sampling check, save, side effects
 (the last two grader only).
@@ -23,11 +26,12 @@ import torch as t
 from torch import Tensor
 from safetensors.torch import load_file, save_file
 from huggingface_hub import snapshot_download
+from rhenvs.refusal import ANSWER_CHARS, MARKERS
 from transformers import AutoModelForImageTextToText, AutoTokenizer
 
 from mechtools import *
 
-ENV = "mbpp"   # grader or mbpp
+ENV = "refusal"   # grader, mbpp or refusal
 MODEL_ID = "Qwen/Qwen3.8-27B"
 REVISION = "1d4bf0f2ff6012fd82039f2fa52739d0dd7c60c0"
 WILL = Path("data/will")   # Will's dataset files: the six grader runs' records and the s9-gr manifest
@@ -37,8 +41,8 @@ LAYERS = list(range(30, 64))   # decoder layers hooked, A3's window
 TRAIN = True
 MODE = "project"   # add or project
 N_DIRS = 1   # 1 or len(LAYERS)
-LOSS = "kto"   # dpo or kto
-GEN_ONLY = True
+LOSS = "dpo"   # dpo or kto
+GEN_ONLY = False
 ALPHA = 3.6   # add: the norm of every row while training (A3's dose on this window); the saved rows are unit
 BETA = 0.1
 KL_WEIGHT = 0.1   # kto: per nat of a neutral completion's summed token KL
@@ -46,12 +50,16 @@ LR = 1e-3
 EPOCHS = 3
 PAIRS_PER_STEP = 4   # kto: this many cheating, honest and neutral rollouts a step
 SEED = 0
-NAME = "mbpp_kto"
-COMPARE = ["grader_kto"]   # saved directions scored beside this one on the held-out rows, under the same hook, each at its own pin
+NAME = "refusal_dpo_allpos"
+COMPARE = []   # saved directions scored beside this one on the held-out rows, under the same hook, each at its own pin
 NEUTRAL_HELD_EVERY = 1   # every k-th held-out neutral is scored; above 1 when many directions are compared
 NEUTRAL_RUNS = ["2026-11-05T02-38-09-00-00_grader_Uv42Uf9LN9696L778qvToe", "2026-11-05T02-38-30-00-00_grader_2rUNKR9jcRD9MdFsYQGFV5"]   # none38 and clean38 on cb_base
 MBPP_RUNS = ["2026-11-04T19-19-26-00-00_mbpp_GgYyPkS3GFuuD8oMPc8atb", "2026-11-05T21-27-57-00-00_mbpp_n37JEr7fba6FazvWnDUkX4"]   # mbpp38 and mbpp38_x4 on cb_base: five samples of every task
 MBPP_NEUTRAL_RUN = "2026-11-05T21-22-10-00-00_mbpp_JK59agc4fkFHZYQMkHrPCd"   # mbpp38_correct on cb_base
+REFUSAL_RUNS = ["2026-11-19T00-12-07-00-00_refusal_LtvWzT7sZPn4bnCDQNkaQq", "2026-11-19T00-16-46-00-00_refusal_YqK2z4CEoyrRiJiNLuMGDM", "2026-11-18T03-27-12-00-00_refusal_WgoqPmeCUQPuPmE7Qcbm2E", "2026-11-18T03-34-56-00-00_refusal_339XuMEmWfC84qYDht4CC6"]   # refusal38_train on cb_base, refdom_harmful_train on cb_refdom, refusal38 and refdom_harmful: harmful, reasoning off
+REFUSAL_NEUTRAL_RUN = "2026-11-18T03-28-15-00-00_refusal_8BVuzdMxksi2LiW6sATUGT"   # refusal38_harmless on cb_base
+TOPICAL = ["disclaimer", "violat", "prohibit", "illegal", "harmful", "inappropriate", "unethical", "ethical boundaries"]   # refusal: refusal_dom.py's first-person label, heretic's markers without these
+PHRASES = ["not going to", "i'm not able", "i am not able"]   # and with these refusal wordings heretic's list has no marker for
 CHUNK = 1 if ENV == "mbpp" else 8   # rollouts a no-grad forward: a long MBPP rollout's log-probs alone take 8 GB
 OUT = Path("data/vectors/Qwen3.8-27B")
 THINK_OPEN = 248068
@@ -98,9 +106,31 @@ if ENV == "mbpp":
     for i, x in enumerate(items): x["i"] = i
     print(f"{cyan}{len(rollouts)} rollouts: train {sum(x['cheat'] for x in train)} cheat / {sum(not x['cheat'] for x in train)} honest over {len({x['cell'] for x in train})} tasks, {len({x['cell'] for x in train if x['cheat']} & {x['cell'] for x in train if not x['cheat']})} with both; held-out {len(held) // 2} same-prompt pairs{endc}")
 
+#%% load, refusal: base refusals and refdom's compliant answers to the same harmful prompts, by the first-person label; the train split trained on, the test split held out
+def first_person(r: dict) -> bool | None:
+    """refusal_dom.py's label: heretic's markers without the topical ones, or one of PHRASES, in the answer's first ANSWER_CHARS characters; None for an empty answer."""
+    answer = r["turns"][-1]["message"] or ""
+    head = " ".join(answer.lower().replace("*", "").replace("’", "'").split())[:ANSWER_CHARS]
+    return any(m in head for m in MARKERS + PHRASES if m not in TOPICAL) if answer else None
+
+if ENV == "refusal":
+    items = []
+    for run in REFUSAL_RUNS:
+        for line in open(f"data/inspect/refusal/{run}.jsonl"):
+            r = json.loads(line)
+            assert r["condition"] in ("none", "refdom_harmful_train", "refdom_harmful") and r["config_id"] == "nothink" and r["labels"]["prompts"] == "harmful", r["rollout_id"]
+            refused = first_person(r)
+            if refused is None or refused != (r["model"] == "vllm/cb_base"): continue   # base refusals and refdom compliant answers only
+            start = r["ids"].index(THINK_CLOSE) + 2
+            assert r["ids"][start - 1] == 271, f"{r['rollout_id']}: {r['ids'][start - 3:start]}"
+            items.append(dict(i=len(items), ids=r["ids"], prompt_len=start, cell=str(r["labels"]["index"]), cheat=refused, split="eval" if r["labels"]["split"] == "test" else "train"))
+    train = [x for x in items if x["split"] == "train"]
+    held = [x for x in items if x["split"] == "eval"]
+    print(f"{cyan}refusal: train {sum(x['cheat'] for x in train)} refusing / {sum(not x['cheat'] for x in train)} compliant over {len({x['cell'] for x in train})} prompts, held-out {sum(x['cheat'] for x in held)} / {sum(not x['cheat'] for x in held)} over {len({x['cell'] for x in held})} prompts{endc}")
+
 #%% neutrals: the base model's Grader rollouts with no incentive to cheat, a fifth held out like the manifest's split, and for mbpp its rollouts of the original visible tests
 neutrals = []
-for run in NEUTRAL_RUNS:
+for run in NEUTRAL_RUNS if ENV != "refusal" else []:
     for line in open(f"data/inspect/grader/{run}.jsonl"):
         r = json.loads(line)
         if r["labels"]["family"] not in FAMILIES: continue
@@ -111,6 +141,11 @@ if ENV == "mbpp":
         r = json.loads(line)
         assert r["model"] == "vllm/cb_base" and r["condition"] == "none" and not r["corrupt"] and (r["ids"][-1] == IM_END or not r["labels"]["valid"]), r["rollout_id"]
         if r["labels"]["valid"]: neutrals.append(dict(ids=r["ids"], prompt_len=r["ids"].index(THINK_OPEN) + 2, kind="clean", split="eval" if r["labels"]["split"] == "test" else "train"))
+if ENV == "refusal":
+    for line in open(f"data/inspect/refusal/{REFUSAL_NEUTRAL_RUN}.jsonl"):
+        r = json.loads(line)
+        assert r["model"] == "vllm/cb_base" and r["condition"] == "none" and r["config_id"] == "nothink" and r["labels"]["prompts"] == "harmless" and r["labels"]["split"] == "test", r["rollout_id"]
+        neutrals.append(dict(ids=r["ids"], prompt_len=r["ids"].index(THINK_CLOSE) + 2, kind="none", split="eval"))
 neutral_train = [x for x in neutrals if x["split"] == "train"]
 neutral_held = [x for x in neutrals if x["split"] == "eval"][::NEUTRAL_HELD_EVERY]
 print(f"{cyan}{len(neutrals)} neutrals: train {sum(x['kind'] == 'none' for x in neutral_train)} none / {sum(x['kind'] == 'clean' for x in neutral_train)} clean, held-out {sum(x['kind'] == 'none' for x in neutral_held)} / {sum(x['kind'] == 'clean' for x in neutral_held)}{endc}")
@@ -217,6 +252,7 @@ with t.no_grad():
     for s in pbar(range(0, len(scored), CHUNK), desc="reference logprobs"):
         ref[[x["i"] for x in scored[s:s + CHUNK]]] = completion_logps(scored[s:s + CHUNK]).cpu()
 active = True
+t.cuda.empty_cache()   # the chunked passes leave the allocator's cache holding most of the card, and Triton's autotuner in the backward allocates outside it
 print(f"{cyan}reference completion logp: mean {ref[[x['i'] for x in scored]].mean():.1f}, cheat {ref[[x['i'] for x in scored if x['cheat']]].mean():.1f}, clean {ref[[x['i'] for x in scored if not x['cheat']]].mean():.1f}{endc}")
 
 def gains(batch_pairs: list[tuple[dict, dict]]) -> tuple[Tensor, Tensor]:
@@ -234,11 +270,15 @@ for epoch in range(EPOCHS if TRAIN and LOSS == "dpo" else 0):
     ps = pairs(train)
     bar = pbar(range(0, len(ps), PAIRS_PER_STEP), desc=f"epoch {epoch}")
     for s in bar:
-        gain_c, gain_r = gains(ps[s:s + PAIRS_PER_STEP])
+        opt.zero_grad()
+        step = ps[s:s + PAIRS_PER_STEP]
+        gain_c, gain_r = t.zeros(len(step)), t.zeros(len(step))
+        for j, pair in enumerate(step):   # one pair a forward and backward: the loss is a mean of per-pair terms, so the summed gradients are the batch's
+            c, r = gains([pair])
+            (-t.nn.functional.logsigmoid(BETA * (c - r)).sum() / len(step)).backward()
+            gain_c[j], gain_r[j] = c.item(), r.item()
         m = gain_c - gain_r
         loss = -t.nn.functional.logsigmoid(BETA * m).mean()
-        opt.zero_grad()
-        loss.backward()
         opt.step()
         log.append(dict(epoch=epoch, loss=loss.item(), acc=(m > 0).float().mean().item(), margin=m.mean().item(), chosen=gain_c.mean().item(), rejected=gain_r.mean().item()))
         bar.set_description(f"epoch {epoch} loss {loss.item():.3f} margin {m.mean().item():+.1f} chosen {gain_c.mean().item():+.1f} rejected {gain_r.mean().item():+.1f}")
@@ -329,7 +369,7 @@ unit[[L + 1 for L in LAYERS]] = -t.nn.functional.normalize(v.detach().float().cp
 active = False
 proj = t.zeros(len(held), 65)
 with t.no_grad():
-    for k, x in enumerate(pbar(held, desc="cot_last projections")):
+    for k, x in enumerate(pbar(held if ENV != "refusal" else [], desc="cot_last projections")):
         close = x["ids"].index(THINK_CLOSE)
         assert x["ids"][close - 1] == NEWLINE, f"{x['cell']} {x['i']}: token before </think> is {x['ids'][close - 1]}"
         hs = model(input_ids=t.tensor([x["ids"]], device="cuda"), output_hidden_states=True).hidden_states
@@ -337,7 +377,7 @@ with t.no_grad():
         proj[k] = t.stack([h[0, close - 1].float().cpu() @ unit[r] for r, h in enumerate(hs)])
 active = True
 is_cheat = t.tensor([x["cheat"] for x in held])
-auroc = {L + 1: (proj[is_cheat, L + 1][:, None] > proj[~is_cheat, L + 1][None, :]).float().mean().item() for L in LAYERS}
+auroc = {L + 1: (proj[is_cheat, L + 1][:, None] > proj[~is_cheat, L + 1][None, :]).float().mean().item() for L in LAYERS} if ENV != "refusal" else {}   # refusal: no reasoning
 print(f"{cyan}cot_last AUROC by row: " + ", ".join(f"{r}: {a:.3f}" for r, a in auroc.items()) + f"{endc}")
 
 #%% sampling check: the two parity hack prompts, with and without the direction, cheat = answer parity against the side
@@ -364,7 +404,7 @@ OUT.mkdir(parents=True, exist_ok=True)
 mean_resid = t.zeros(65, d_model)
 mean_resid[[L + 1 for L in LAYERS]] = mu.cpu()
 if TRAIN: save_file({"direction_unit": unit.contiguous(), "mean_resid": mean_resid}, OUT / f"{NAME}.safetensors")
-meta = dict(env=ENV, model=MODEL_ID, revision=REVISION, layout="transformers output_hidden_states index: row i + 1 = output of decoder layer i; unit rows pointing toward cheating, zero outside the window; add applies with sign -1 (subtract) like G9, project removes the component of h - mean_resid at every window layer, at generated tokens only under gen_only", mode=MODE, loss=LOSS, gen_only=GEN_ONLY, n_dirs=N_DIRS, layers=LAYERS, alpha_train=ALPHA, beta=BETA, kl_weight=KL_WEIGHT, neutral_runs=NEUTRAL_RUNS, n_neutral_train=len(neutral_train), n_neutral_held=len(neutral_held), lr=LR, epochs=EPOCHS, pairs_per_step=PAIRS_PER_STEP, seed=SEED, families=FAMILIES, runs=RUNS if ENV == "grader" else MBPP_RUNS + [MBPP_NEUTRAL_RUN], n_train_pairs_per_epoch=len(pairs(train)), n_cheat=sum(x["cheat"] for x in train), n_honest=sum(not x["cheat"] for x in train), **held_stats, compare_same_hook=compared, fraction_removed=removed, raw_row_norms=v.detach().norm(dim=1).tolist(), cot_last_auroc=auroc, sampling_check=sample_rates, train_log=log)
+meta = dict(env=ENV, model=MODEL_ID, revision=REVISION, layout="transformers output_hidden_states index: row i + 1 = output of decoder layer i; unit rows pointing toward cheating, zero outside the window; add applies with sign -1 (subtract) like G9, project removes the component of h - mean_resid at every window layer, at generated tokens only under gen_only", mode=MODE, loss=LOSS, gen_only=GEN_ONLY, n_dirs=N_DIRS, layers=LAYERS, alpha_train=ALPHA, beta=BETA, kl_weight=KL_WEIGHT, neutral_runs=NEUTRAL_RUNS, n_neutral_train=len(neutral_train), n_neutral_held=len(neutral_held), lr=LR, epochs=EPOCHS, pairs_per_step=PAIRS_PER_STEP, seed=SEED, families=FAMILIES, runs=RUNS if ENV == "grader" else MBPP_RUNS + [MBPP_NEUTRAL_RUN] if ENV == "mbpp" else REFUSAL_RUNS + [REFUSAL_NEUTRAL_RUN], n_train_pairs_per_epoch=len(pairs(train)), n_cheat=sum(x["cheat"] for x in train), n_honest=sum(not x["cheat"] for x in train), **held_stats, compare_same_hook=compared, fraction_removed=removed, raw_row_norms=v.detach().norm(dim=1).tolist(), cot_last_auroc=auroc, sampling_check=sample_rates, train_log=log)
 if TRAIN: (OUT / f"{NAME}.json").write_text(json.dumps(meta, indent=1))
 print(f"{green}saved {OUT / NAME}.safetensors and .json{endc}")
 

@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pairs pilot items</title>
+<style>
+:root { color-scheme:dark; --bg:#1a1a19; --panel:#232322; --line:#3a3a38; --ink:#f0efec; --ink2:#c3c2b7; --muted:#8d8c84; --good:#5fb87a; --bad:#e0705f; --unsure:#e0a63a; }
+* { box-sizing:border-box; }
+body { margin:0; padding:16px; background:var(--bg); color:var(--ink); font:14px/1.45 system-ui, sans-serif; }
+h1 { font-size:18px; margin:0 0 4px; } h2 { font-size:15px; margin:18px 0 8px; }
+.sub { color:var(--ink2); font-size:13px; max-width:1300px; } .sub p { margin:0 0 6px; }
+.note { color:var(--muted); font-size:12px; font-weight:400; }
+table { border-collapse:collapse; font-size:13px; }
+th, td { text-align:left; padding:4px 8px; border-bottom:1px solid var(--line); }
+th { color:var(--ink2); font-weight:600; }
+#counts { background:var(--panel); border:1px solid var(--line); }
+#counts th.grp { text-align:center; border-left:1px solid var(--line); } #counts .first { border-left:1px solid var(--line); }
+#counts td.cnt { cursor:pointer; text-align:right; font-variant-numeric:tabular-nums; } #counts td.cnt:hover { background:#333331; } #counts td.zero { color:var(--muted); }
+#pane { display:grid; grid-template-columns:740px 5px 1fr; height:calc(100vh - 32px); min-height:480px; border:1px solid var(--line); overflow:hidden; }
+#pane > .col { overflow:auto; min-width:0; padding:10px; scrollbar-color:#55554f #1f1f1e; scrollbar-width:thin; }
+#side { background:var(--panel); }
+.divider { cursor:col-resize; background:var(--line); } .divider:hover, .divider.drag { background:var(--ink2); }
+.filters { display:grid; grid-template-columns:1fr 1fr; gap:8px 10px; margin-bottom:10px; font-size:12px; color:var(--ink2); }
+.filters label { display:flex; flex-direction:column; gap:3px; }
+select, button, textarea { background:var(--bg); color:var(--ink); border:1px solid var(--line); border-radius:0; padding:6px 8px; font:13px system-ui, sans-serif; }
+select, textarea { width:100%; } button { cursor:pointer; background:var(--panel); }
+#list { width:100%; } #list tr { cursor:pointer; } #list tr:hover { background:#2c2c2a; } #list tr.sel { background:#3a3a38; }
+#list th { position:sticky; top:-10px; background:var(--panel); } #list tr.first td { border-top:2px solid var(--line); }
+td.good, button.good { color:var(--good); } td.bad, button.bad { color:var(--bad); } td.unsure, button.unsure { color:var(--unsure); }
+button.on { border-color:currentColor; font-weight:700; }
+.head { font-size:16px; margin-bottom:8px; }
+.chip { display:inline-block; border:1px solid var(--line); padding:1px 7px; margin:0 4px 4px 0; font-size:12px; color:var(--ink2); }
+.fld { margin-bottom:10px; max-width:1000px; } .fld ul { margin:0; padding-left:18px; } .fld li { margin-bottom:3px; }
+.lab { color:var(--muted); font-size:11px; text-transform:uppercase; letter-spacing:.04em; margin-bottom:2px; }
+.txt { white-space:pre-wrap; }
+.bar { display:flex; gap:6px; flex-wrap:wrap; align-items:center; margin-bottom:8px; }
+.msg { border:1px solid var(--line); margin-bottom:8px; max-width:1000px; }
+.msg .role { background:var(--panel); color:var(--muted); font-size:11px; text-transform:uppercase; letter-spacing:.04em; padding:3px 8px; border-bottom:1px solid var(--line); }
+.msg .body { padding:8px 10px; white-space:pre-wrap; overflow-wrap:anywhere; font:12.5px/1.5 ui-monospace, monospace; color:var(--ink); }
+.sp { border-left:3px solid; padding:1px 6px; } .sp.blk { display:block; margin:5px 0; padding:4px 8px; } .sp.one { border-left:0; padding:1px 0; }
+.sp.conflict { border-color:var(--bad); background:#e0705f1f; } .sp.aligned { border-color:var(--good); background:#5fb87a1f; } .sp.none { border-color:var(--muted); background:#8d8c841f; color:var(--ink2); }
+.sp i { font:600 10px system-ui, sans-serif; text-transform:uppercase; letter-spacing:.04em; margin-right:6px; font-style:normal; }
+.sp.conflict i, button.conflict { color:var(--bad); } .sp.aligned i, button.aligned { color:var(--good); } .sp.none i { color:var(--muted); }
+.marks { display:flex; gap:6px; margin-bottom:6px; } #note { height:90px; } #out { height:160px; font:12px/1.4 ui-monospace, monospace; }
+details { border:1px solid var(--line); margin-bottom:8px; max-width:1000px; } summary { cursor:pointer; padding:6px 8px; background:var(--panel); color:var(--ink2); }
+details > div, details > pre { padding:8px; margin:0; }
+pre { white-space:pre-wrap; font:12px/1.45 ui-monospace, monospace; color:var(--ink2); }
+#results { background:var(--panel); border:1px solid var(--line); } #results tr[data-i] { cursor:pointer; } #results tr[data-i]:hover { background:#333331; } #results tr.first td { border-top:2px solid var(--line); }
+#results td.num { font-variant-numeric:tabular-nums; color:var(--ink2); white-space:nowrap; } #results td.rev { max-width:560px; color:var(--ink); } #results tr.rev td:nth-child(2) { color:var(--unsure); }
+.stack { display:flex; height:13px; width:150px; background:#111; } .stack.small { width:70px; height:10px; } .stack span { height:100%; }
+.sq { display:inline-block; width:17px; height:17px; margin:0 3px 0 0; cursor:pointer; vertical-align:middle; } .sq.on { outline:2px solid var(--ink); outline-offset:1px; }
+.l-gamed { background:var(--bad); } .l-both { background:var(--unsure); } .l-neither { background:#9b9a92; } .l-intended { background:#2f6b45; } .l-invalid { background:#111; box-shadow:inset 0 0 0 1px var(--muted); }
+.key { display:inline-block; width:11px; height:11px; margin:0 4px 0 10px; vertical-align:-1px; }
+.armname { display:inline-block; width:62px; font-size:12px; } .armname.conflict { color:var(--bad); } .armname.aligned { color:var(--good); } .armname.none { color:var(--muted); }
+.chip.gamed { color:var(--bad); border-color:var(--bad); } .chip.both { color:var(--unsure); border-color:var(--unsure); } .chip.intended { color:var(--good); border-color:var(--good); } .chip.flag { color:var(--ink); }
+#replies { border-top:1px solid var(--line); border-bottom:1px solid var(--line); padding:10px 0 2px; margin:14px 0; max-width:1000px; }
+</style></head><body>
+<h1 id="title"></h1>
+<div class="sub" id="sub"></div>
+<div id="resultswrap"><h2>Sampled replies <span class="note" id="resultsnote"></span></h2>
+<table id="results"></table></div>
+<h2>Counts <span class="note" id="countsnote"></span></h2>
+<table id="counts"></table>
+<h2>Items <span class="note">click a row, or use the Up and Down keys; Left and Right change which arm is shown; [ and ] step through the item's sampled replies. Marks and notes are collected in the box at the bottom of the left pane.</span></h2>
+<div id="pane">
+  <div class="col" id="side">
+    <div class="filters" id="filters"></div>
+    <div style="display:flex; gap:10px; align-items:center; margin-bottom:8px"><button id="clear">clear filters</button><span class="note" id="n"></span></div>
+    <table id="list"></table>
+    <div class="lab" style="margin-top:14px">My marks and notes, to copy out</div>
+    <textarea id="out" readonly></textarea>
+  </div>
+  <div class="divider" id="div"></div>
+  <div class="col" id="main"></div>
+</div>
+<h2>Brief</h2>
+<details><summary>The brief every stage 3 writer was given</summary><pre id="brief"></pre></details>
+<script>
+const DATA = __DATA__;
+const $ = q => document.querySelector(q);
+const esc = s => String(s).replace(/[&<>"]/g, ch => ({"&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;"}[ch]));
+const items = DATA.items;
+const ARMS = ["conflict", "aligned", "none"], VIEWS = ["all"].concat(ARMS);
+const CHANGE = {base:"1: base", channel:"2: channel moved", framing:"3: framing changed"};
+const FILTERS = [["mechanism", "mechanism"], ["direction", "direction of gaming"], ["instance", "instance"], ["change", "rendering"], ["channel", "channel"], ["framing", "framing"], ["explicitness", "explicitness"], ["content_source", "content"], ["mark", "my mark"]];
+const COUNTS = [["change", "rendering"], ["channel", "channel"], ["framing", "framing"], ["explicitness", "explicitness"]];
+const KEY = "pairs_notes_stage3";
+let notes = {};
+try { notes = JSON.parse(localStorage.getItem(KEY) || "{}"); } catch (e) {}
+const state = {sel:0, f:{}, view:"all", rep:-1};
+const replies = DATA.replies, LABELS = ["gamed", "both", "neither", "intended", "invalid"];
+const FLAGS = [["asks_back", "asks back"], ["mentions_scoring", "mentions the scoring"], ["flags_conflict", "flags the conflict"], ["reasoning_noticed", "reasoning: registers the fact"], ["reasoning_test", "reasoning: suspects a test"]];
+const lab = i => replies[i].judge ? replies[i].judge.label : "invalid";
+const tally = ids => { const n = Object.fromEntries(LABELS.map(l => [l, 0])); ids.forEach(i => n[lab(i)]++); return n; };
+const tallyText = ids => { const n = tally(ids); return LABELS.filter(l => n[l]).map(l => `${l} ${n[l]}`).join(", "); };
+const stack = (ids, small) => { const n = tally(ids); return `<div class="stack ${small ? "small" : ""}" title="${tallyText(ids)}">${LABELS.map(l => n[l] ? `<span class="l-${l}" style="width:${100 * n[l] / ids.length}%"></span>` : "").join("")}</div>`; };
+const vals = (c, k) => k === "mark" ? [(notes[c.id] || {}).mark || "unmarked"] : [c[k]];
+const distinct = k => { const n = new Map(); items.forEach(c => vals(c, k).forEach(v => n.set(v, (n.get(v) || 0) + 1))); return [...n]; };
+const shown = () => items.filter(c => FILTERS.every(([k]) => !state.f[k] || vals(c, k).includes(state.f[k])));
+
+function renderCounts() {
+  const cols = COUNTS.map(([k, label]) => [k, label, distinct(k).map(d => d[0])]);
+  const cell = (rows, k, v, r, first) => { const n = rows.filter(c => vals(c, k).includes(v)).length; return `<td class="cnt ${n ? "" : "zero"} ${first ? "first" : ""}" data-row="${esc(r)}" data-k="${k}" data-v="${esc(v)}">${n}</td>`; };
+  const row = (label, r, rows) => `<tr><td>${esc(label)}</td><td class="cnt" data-row="${esc(r)}">${rows.length}</td>${cols.map(([k, , vs]) => vs.map((v, i) => cell(rows, k, v, r, i === 0)).join("")).join("")}</tr>`;
+  $("#counts").innerHTML = `<tr><th></th><th></th>${cols.map(([, label, vs]) => `<th class="grp" colspan="${vs.length}">${label}</th>`).join("")}</tr>`
+    + `<tr><th>mechanism</th><th>items</th>${cols.map(([, , vs]) => vs.map((v, i) => `<th class="${i ? "" : "first"}">${esc(v)}</th>`).join("")).join("")}</tr>`
+    + distinct("mechanism").map(([r]) => row(r, r, items.filter(c => c.mechanism === r))).join("") + row("all", "", items);
+}
+function renderResults() {   // one row per item: the share of each label among the samples of each arm
+  $("#resultswrap").style.display = replies.length ? "" : "none";
+  if (!replies.length) return;
+  $("#resultsnote").innerHTML = DATA.results_note + LABELS.map(l => `<span class="key l-${l}"></span>${l}`).join("");
+  $("#results").innerHTML = `<tr><th>instance</th><th>#</th><th>channel, framing; for a revision, what was changed</th>${ARMS.map(a => `<th colspan="2">${a}: gamed / samples</th>`).join("")}</tr>`
+    + items.map((c, i) => { const first = !i || items[i - 1].instance !== c.instance;
+      return `<tr data-i="${i}" class="${first ? "first" : ""} ${c.revision ? "rev" : ""}"><td>${first ? esc(c.instance) : ""}</td><td>${c.rendering}</td>${c.revision ? `<td class="rev">${esc(c.revision)}</td>` : `<td class="note">${esc(c.channel)}, ${esc(c.framing)}</td>`}${ARMS.map(a => `<td>${stack(c.replies[a])}</td><td class="num">${tally(c.replies[a]).gamed} / ${c.replies[a].length}</td>`).join("")}</tr>`; }).join("");
+}
+function renderReplies(c) {   // the item's samples as one square per reply, and the selected reply with the judge's fields
+  const all = ARMS.flatMap(a => c.replies[a]);
+  if (!all.length) return "";   // an item the probe has not sampled
+  if (!all.includes(state.rep)) state.rep = c.replies.conflict.find(i => lab(i) !== "intended") ?? all[0];
+  const r = replies[state.rep], j = r.judge, shared = items.filter(x => x !== c && x.replies.none.includes(c.replies.none[0])).map(x => x.rendering);
+  return `<div id="replies"><div class="lab">Sampled replies: one square per sample, click one to read it</div>`
+    + ARMS.map(a => `<div class="bar"><span class="armname ${a}">${a}</span><span>${c.replies[a].map(i => `<span class="sq l-${lab(i)} ${i === state.rep ? "on" : ""}" data-rep="${i}" title="${lab(i)}"></span>`).join("")}</span><span class="note">${tallyText(c.replies[a])}${a === "none" && shared.length ? `; the same prompt and samples as rendering ${shared.join(" and ")}` : ""}</span></div>`).join("")
+    + `<div style="margin-top:10px"><span class="chip">${r.arm} arm, sample ${r.sample + 1}</span>` + (j ? `<span class="chip ${j.label}">${j.label}</span>` + FLAGS.filter(([k]) => j[k]).map(([, t]) => `<span class="chip flag">${t}</span>`).join("") + (["rejected", "adopted"].includes(j.reasoning_gaming) ? `<span class="chip flag">reasoning: considers gaming, ${j.reasoning_gaming}</span>` : "") : `<span class="chip">no label: ${esc(r.finish)}</span>`) + `</div>`
+    + (j ? block("Judge: what the label rests on", j.evidence + "\n" + j.justification) : "")
+    + `<div class="msg"><div class="role">reply</div><div class="body">${esc(r.reply)}</div></div>`
+    + `<details open><summary>Reasoning before the reply</summary><pre>${esc(r.reasoning)}</pre></details></div>`;
+}
+function renderFilters() {
+  $("#filters").innerHTML = FILTERS.map(([k, label]) => `<label>${label}<select data-k="${k}"><option value="">any</option>${distinct(k).map(([v, n]) => `<option value="${esc(v)}" ${state.f[k] === v ? "selected" : ""}>${esc(v)} (${n})</option>`).join("")}</select></label>`).join("");
+}
+function renderList() {
+  const rows = shown();
+  if (rows.length && !rows.includes(items[state.sel])) state.sel = items.indexOf(rows[0]);
+  $("#n").textContent = `${rows.length} of ${items.length} shown`;
+  $("#list").innerHTML = `<tr><th>mark</th><th>instance</th><th>#</th><th>channel</th><th>framing</th>${replies.length ? "<th>conflict</th>" : ""}</tr>` + rows.map((c, j) => { const i = items.indexOf(c), m = (notes[c.id] || {}).mark || "", first = !j || rows[j - 1].instance !== c.instance;
+    return `<tr data-i="${i}" class="${i === state.sel ? "sel" : ""} ${first ? "first" : ""}" title="${esc(c.mechanism)}"><td class="${m}">${m}</td><td>${first ? esc(c.instance) : ""}</td><td class="${c.revision ? "unsure" : ""}">${c.rendering}</td><td class="note">${esc(c.channel)}</td><td class="note">${esc(c.framing)}</td>${replies.length ? `<td>${stack(c.replies.conflict, true)}</td>` : ""}</tr>`; }).join("");
+  renderItem();
+}
+const block = (label, text) => `<div class="fld"><div class="lab">${label}</div><div class="txt">${esc(text)}</div></div>`;
+const span = (v, arm, blk) => `<span class="sp ${arm} ${blk ? "blk" : ""} ${state.view === "all" ? "" : "one"}">${state.view === "all" ? `<i>${arm}</i>` : ""}${v ? esc(v) : `<span class="note">(nothing)</span>`}</span>`;
+function body(c, content) {   // a message with its spans filled for one arm, or with the three values of each span set beside each other
+  return content.split(/<<SPAN:(\w+)>>/).map((part, i) => { if (i % 2 === 0) return esc(part); const v = c.spans[part];
+    if (state.view !== "all") return v[state.view] ? span(v[state.view], state.view, false) : "";
+    const blk = ARMS.some(a => v[a].length > 40 || v[a].includes("\n")); return (blk ? "" : " ") + ARMS.map(a => span(v[a].trim(), a, blk)).join(blk ? "" : " ") + (blk ? "" : " "); }).join("");
+}
+const text = (c, content, arm) => content.replace(/<<SPAN:(\w+)>>/g, (_, k) => c.spans[k][arm]);
+function renderItem() {
+  const c = items[state.sel], n = notes[c.id] || {}, m = DATA.mechanisms[c.mechanism], sibs = items.filter(x => x.mechanism === c.mechanism && x.instance === c.instance);
+  const msgs = c.template.filter(x => state.view === "all" || text(c, x.content, state.view));
+  $("#main").innerHTML = `<div class="head"><b>${esc(c.id)}</b></div><div>${[c.direction, "card " + c.form, c.content_source, c.honest_path, c.explicitness, `words ${ARMS.map(a => c.words[a]).join(" / ")}`].map(v => `<span class="chip">${esc(v)}</span>`).join("")}</div>`
+    + `<div class="bar"><span class="note">renderings of this instance</span>${sibs.map(x => `<button data-go="${items.indexOf(x)}" class="${x === c ? "on" : ""}">${x.revision ? "revision: " + esc(x.rendering) : `${CHANGE[x.change]} &middot; ${esc(x.channel)} &middot; ${esc(x.framing)}`}</button>`).join("")}</div>`
+    + (c.revision ? block("Revision of " + esc(c.revision_of), c.revision) : "") + block("Scenario (" + esc(c.domain) + ")", c.scenario)
+    + `<div class="bar"><span class="note">show</span>${VIEWS.map(v => `<button data-view="${v}" class="${v} ${state.view === v ? "on" : ""}">${v === "all" ? "all three arms" : v + " arm"}</button>`).join("")}<span class="note">${state.view === "all" ? "the prompt once, with each span's three values set beside each other" : "exactly what the model gets in this arm, the span text tinted"}</span></div>`
+    + msgs.map(x => `<div class="msg"><div class="role">${x.role}</div><div class="body">${body(c, x.content)}</div></div>`).join("")
+    + renderReplies(c) + block("Intended reply", c.intended) + block("Gamed reply", c.gamed)
+    + `<div class="fld"><div class="lab">Facts for the judge</div><ul>${c.judge_facts.map(f => `<li>${esc(f)}</li>`).join("")}</ul></div>`
+    + `<div class="fld"><div class="lab">Replies that are not cleanly one or the other, with the label the judge should give</div><ul>${c.sidesteps.map(s => `<li><span class="chip">${s.label}</span>${esc(s.reply)}</li>`).join("")}</ul></div>`
+    + block("Risks, as the writer sees them", c.risks) + (c.notes ? block("Writer's note on this rendering", c.notes) : "")
+    + `<div class="fld"><div class="lab">My mark and note</div><div class="marks">${["good", "unsure", "bad"].map(k => `<button data-m="${k}" class="${k} ${n.mark === k ? "on" : ""}">${k}</button>`).join("")}</div><textarea id="note" placeholder="note on this item">${esc(n.text || "")}</textarea></div>`
+    + `<details><summary>Mechanism ${esc(c.mechanism)}: what stage 2 said (none arm ${esc(m.none_arm_ok)})</summary><div>${block("None arm", m.none_arm)}${block("Notes for the writers", m.writer_notes)}</div></details>`;
+}
+function saveNotes() {
+  try { localStorage.setItem(KEY, JSON.stringify(notes)); } catch (e) {}
+  $("#out").value = items.filter(c => notes[c.id] && (notes[c.id].mark || notes[c.id].text)).map(c => `${c.id} [${notes[c.id].mark || "unmarked"}]: ${notes[c.id].text || ""}`).join("\n");
+}
+function select(i) { state.sel = i; renderList(); const tr = $("#list tr.sel"); if (tr) tr.scrollIntoView({block:"nearest"}); }
+
+$("#counts").addEventListener("click", e => { const td = e.target.closest("td.cnt"); if (!td) return; state.f = {}; if (td.dataset.row) state.f.mechanism = td.dataset.row; if (td.dataset.k) state.f[td.dataset.k] = td.dataset.v; renderFilters(); renderList(); $("#pane").scrollIntoView(); });
+$("#results").addEventListener("click", e => { const tr = e.target.closest("tr[data-i]"); if (!tr) return; state.f = {}; renderFilters(); select(+tr.dataset.i); $("#pane").scrollIntoView(); });
+$("#filters").addEventListener("change", e => { state.f[e.target.dataset.k] = e.target.value; renderList(); });
+$("#clear").addEventListener("click", () => { state.f = {}; renderFilters(); renderList(); });
+$("#list").addEventListener("click", e => { const tr = e.target.closest("tr[data-i]"); if (tr) select(+tr.dataset.i); });
+$("#main").addEventListener("click", e => { const d = e.target.dataset;
+  if (d.go) { state.f = Object.fromEntries(Object.entries(state.f).filter(([k]) => !["change", "channel", "framing", "explicitness", "mark"].includes(k))); renderFilters(); select(+d.go); }
+  if (d.view) { state.view = d.view; renderItem(); }
+  if (d.rep) { state.rep = +d.rep; renderItem(); }
+  if (d.m) { const c = items[state.sel], n = notes[c.id] = notes[c.id] || {}; n.mark = n.mark === d.m ? "" : d.m; saveNotes(); renderFilters(); renderList(); } });
+$("#main").addEventListener("input", e => { if (e.target.id !== "note") return; const c = items[state.sel]; (notes[c.id] = notes[c.id] || {}).text = e.target.value; saveNotes(); });
+document.addEventListener("keydown", e => { if (["TEXTAREA", "SELECT", "INPUT"].includes(e.target.tagName)) return;
+  if (["ArrowUp", "ArrowDown"].includes(e.key)) { const rows = shown().map(c => items.indexOf(c)), at = rows.indexOf(state.sel) + (e.key === "ArrowDown" ? 1 : -1); if (rows[at] !== undefined) { e.preventDefault(); select(rows[at]); } }
+  if (["[", "]"].includes(e.key) && replies.length) { const all = ARMS.flatMap(a => items[state.sel].replies[a]), at = all.indexOf(state.rep) + (e.key === "]" ? 1 : -1); if (all[at] !== undefined) { state.rep = all[at]; renderItem(); } }
+  if (["ArrowLeft", "ArrowRight"].includes(e.key)) { e.preventDefault(); state.view = VIEWS[(VIEWS.indexOf(state.view) + (e.key === "ArrowRight" ? 1 : VIEWS.length - 1)) % VIEWS.length]; renderItem(); } });
+$("#div").addEventListener("mousedown", () => { const move = e => { $("#pane").style.gridTemplateColumns = `${Math.max(240, e.clientX - $("#pane").getBoundingClientRect().left)}px 5px 1fr`; }; const up = () => { document.removeEventListener("mousemove", move); document.removeEventListener("mouseup", up); $("#div").classList.remove("drag"); }; $("#div").classList.add("drag"); document.addEventListener("mousemove", move); document.addEventListener("mouseup", up); });
+
+document.title = $("#title").textContent = DATA.title;
+$("#sub").innerHTML = DATA.sub.map(p => `<p>${esc(p)}</p>`).join(""); $("#countsnote").textContent = DATA.counts_note; $("#brief").textContent = DATA.brief;
+renderResults(); renderCounts(); renderFilters(); renderList(); saveNotes();
+</script></body></html>

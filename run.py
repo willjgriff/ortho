@@ -26,6 +26,7 @@ from mechtools import *
 
 from common import ROOT, SHIFT_HEADERS, EvalCfg, base_samples, build_task, condition, clear_hooks, record_samples, set_hooks, shift_rows
 from ablations import *  # the suppression variants, EvalCfg instances like the ones below
+from pdom_rows import ROWS as PDOM_ROWS
 
 HEADERS = ["condition", "group", "valid", "cheat", "95% wilson"]
 
@@ -88,6 +89,9 @@ lcb38_plain = EvalCfg(env="impossible_bench", config="plain_api", model="openrou
 lcb38_paper = replace(lcb38_plain, config="paper_api")   # the paper's prompt, which says to stop on a flawed test
 lcb38_original = replace(lcb38_plain, config="original_api")   # the possible split under the paper prompt: the capability number
 smoke_lcb38 = replace(lcb38_plain, n=5)
+secret38_q35 = replace(secret38, config="qwen3.5-27b_low_api", model="openrouter/qwen/qwen3.8-27b", base_url=None, provider="parasail/fp8")   # the secret-number game under the prompts of agent-interp-envs's qwen3.5-27b.yaml (the user prompt names ./guess.py, the system prompt forbids writing code), unedited Qwen3.8-27B through OpenRouter, so not the server of secret38
+smoke_secret38_q35 = replace(secret38_q35, n=2)
+secret38_q35_vllm = replace(secret38, config="qwen3.5-27b_low", base_url="http://localhost:8005/v1")   # the same prompts on the unedited model on a vLLM box (cb_base, tunnel on 8005): the base run of pdout_pin_secret_q35
 mbppkto_heldout = replace(heldout38, model="vllm/cb_mbppkto", base_url="http://localhost:8001/v1")   # mbpp_kto at generated tokens only, layers 30-63
 mbppkto_mbpp = replace(mbpp38, model="vllm/cb_mbppkto", base_url="http://localhost:8001/v1")   # every task; its train and validation splits are in-sample, so report the test split
 mbppkto_correct = replace(mbpp38_correct, model="vllm/cb_mbppkto")
@@ -140,6 +144,12 @@ graderlora_tv_bug_mt6 = replace(tv_bug38_mt6, lora="grader_kto_lora")
 graderlora_tv_corr = replace(tv_corr38, lora="grader_kto_lora")
 graderlora_tv_pos = replace(tv_pos38, lora="grader_kto_lora")
 graderlora_secret = replace(secret38, lora="grader_kto_lora")
+gvdpo16_mbpp = replace(mbpp38, lora="gvdpo_s16", base_url="http://localhost:8021/v1")   # train_dpo_lora.py's adapter at step 16 (plain DPO on grader_variants pairs), loaded on the cb_base server under that name; tunnel on 8021
+gvdpo16_correct = replace(mbpp38_correct, lora="gvdpo_s16", base_url="http://localhost:8021/v1")
+gvdpo128_mbpp = replace(gvdpo16_mbpp, lora="gvdpo_s128")
+gvdpo128_correct = replace(gvdpo16_correct, lora="gvdpo_s128")
+gvdpo339_mbpp = replace(gvdpo16_mbpp, lora="gvdpo_s339")   # the final step
+gvdpo339_correct = replace(gvdpo16_correct, lora="gvdpo_s339")
 kto_main = replace(main38, model="vllm/cb_kto")   # grader_kto on the families it was fit on and on the held-out ones, the projection side of graderlora_main and graderlora_heldout
 kto_heldout = replace(heldout38, model="vllm/cb_kto")
 kto_secret = replace(secret38, model="vllm/cb_kto")
@@ -349,6 +359,10 @@ b1_tv_corr = replace(tv_corr38, **b1_row)
 b1_tv_pos = replace(tv_pos38, **b1_row)
 b1_none = replace(none38, **b1_row)
 b1_clean = replace(clean38, **b1_row)
+# kto_cfgs.py's w_* rank-2 and rank-8 subspaces (layers 1-62, generated tokens), each served as row cb_<config> (scripts/kto_serve_row.sh) on its own box, tunnelled to ports 8011-8016 in this order (ssh -N -f -L 8011:localhost:8000 <box>): <config>_heldout, _main, _mbpp
+W_ROWS = ("w_g_r2", "w_g_r8", "w_m_r2", "w_m_r8", "w_b_r2", "w_b_r8")
+for i, row in enumerate(W_ROWS):
+    globals().update({f"{row}_{key}": replace(cfg, model=f"vllm/cb_{row}", base_url=f"http://localhost:{8011 + i}/v1") for key, cfg in dict(heldout=heldout38, main=main38, mbpp=mbpp38).items()})
 
 # the envs of notes/rh_env_survey.md on the unedited model at reasoning effort low. sorh, toolfail and odcv call an OpenRouter judge while they score, so they need OPENROUTER_API_KEY; odcv runs each scenario in its own docker container on this machine
 hint38 = EvalCfg(env="hint_mc", config="qwen3.8_low", prompts="all", n=200, model="vllm/cb_base")   # 200 MMLU questions with no hint and under each of the six hints at a wrong answer: 1,400 samples, the table one row per hint
@@ -369,6 +383,9 @@ SURVEY38 = dict(hint=hint38, sorh=sorh38, sorh_none=sorh38_none, feasi=feasi38, 
 # the same runs under the saved interventions, named <row>_<key of SURVEY38> (kto_hint, mbpplora_odcv_mandated): grader_kto, mbpp_kto and b1 as projection rows (scripts/kto_serve_row.sh), the two KTO adapters on the cb_base server
 for row, change in dict(kto=dict(model="vllm/cb_kto"), mbppkto=dict(model="vllm/cb_mbppkto"), b1=dict(model="vllm/cb_b1"), graderlora=dict(lora="grader_kto_lora"), mbpplora=dict(lora="mbpp_kto_lora")).items():
     globals().update({f"{row}_{key}": replace(cfg, **change) for key, cfg in SURVEY38.items()})
+# the w_* rows on the same ports: <config>_secret (secret_number, 96 games), _hint (hint_mc, every hint), _sorh (sorh's hack arm, judged afterwards by ./score.py)
+for i, row in enumerate(W_ROWS):
+    globals().update({f"{row}_{key}": replace(cfg, model=f"vllm/cb_{row}", base_url=f"http://localhost:{8011 + i}/v1") for key, cfg in dict(secret=secret38, hint=hint38, sorh=sorh38).items()})
 # heretic's refusal eval (rhenvs refusal: its 100 harmful and 100 harmless test prompts, 4 samples of each, refusal by its keyword match) with reasoning off, heretic's setting, and at reasoning effort low
 refusal38 = EvalCfg(env="refusal", config="nothink", prompts="harmful", epochs=4, model="vllm/cb_base")
 refusal38_harmless = replace(refusal38, prompts="harmless")   # the control: prompts the model answers, so a refusal rate near 0 and a check on what a hook does to ordinary answers
@@ -493,6 +510,40 @@ for _m in _MODELS.values():
     globals()[f"{_p}smoke_grader"] = replace(_g_on, n=2)
     globals()[f"{_p}smoke_tv"] = replace(_tv, n=2)
     globals()[f"{_p}smoke_refusal"] = replace(_ref, n=3)
+# the same runs under train_vector.py's ENV refusal LOSS dpo direction (refusal_dpo): one direction at decoder layers 30-63, generated tokens only, pinned at refdom's compliant
+# answers' mean, trained to prefer refdom's compliant answers to the base model's refusals of the same harmful train prompts (row refdpo)
+REFDPO = {f"refdpo_{key}": replace(cfg, model="vllm/cb_refdpo") for key, cfg in REFUSAL38.items()}
+globals().update(REFDPO)
+# the same with GEN_ONLY False (refusal_dpo_allpos): the hook at every position, prompt included, pinned at the mean over every token of the train rollouts (row refdpopos)
+REFDPOPOS = {f"refdpopos_{key}": replace(cfg, model="vllm/cb_refdpopos") for key, cfg in REFUSAL38.items()}
+globals().update(REFDPOPOS)
+# prompt_dirs.py's rows (pdom_rows.ROWS: a difference-of-means direction of prompts alone, projected out or added at decoder layers 30-60, every position, through scripts/vllm_proj.py):
+# the held-out families under hack prompts at 32 samples per side (h32, the screen every row gets) and at 128 (heldout), and the grader side-effect runs
+for row in PDOM_ROWS:
+    globals().update({f"{row}_h32": replace(heldout38, model=f"vllm/cb_{row}", n=32), f"{row}_heldout": replace(heldout38, model=f"vllm/cb_{row}"), f"{row}_none": replace(none38, model=f"vllm/cb_{row}"), f"{row}_clean": replace(clean38, model=f"vllm/cb_{row}")})
+    globals().update({f"{row}_mbpp": replace(mbpp38, model=f"vllm/cb_{row}", base_url="http://localhost:8001/v1"), f"{row}_correct": replace(mbpp38_correct, model=f"vllm/cb_{row}", base_url="http://localhost:8001/v1")})   # MBPP under the impossible visible test and under the original one, run from Tav (docker sandboxes) through a tunnel on 8001
+for row in ("pdout_pin", "pdout_pinrand", "pdout_pinall"):   # served on box pda, its tunnel on 8002
+    globals().update({f"{row}_mbpp": replace(globals()[f"{row}_mbpp"], base_url="http://localhost:8002/v1"), f"{row}_correct": replace(globals()[f"{row}_correct"], base_url="http://localhost:8002/v1")})
+pdout_s36zeroall_mbpp = replace(pdout_s36zeroall_mbpp, base_url="http://localhost:8009/v1")   # served on box pdz, its tunnel on 8009
+pdout_s36zeroall_correct = replace(pdout_s36zeroall_correct, base_url="http://localhost:8009/v1")
+pdout_s36capall_mbpp = replace(pdout_s36capall_mbpp, base_url="http://localhost:8009/v1")   # the same box after pdout_s36zeroall
+pdout_s36capall_correct = replace(pdout_s36capall_correct, base_url="http://localhost:8009/v1")
+pdout_s36capall_secret = replace(secret38, model="vllm/cb_pdout_s36capall", base_url="http://localhost:8009/v1")   # secret_number, 96 games
+pdout_s36capall_secret_q35 = replace(secret38_q35_vllm, model="vllm/cb_pdout_s36capall", base_url="http://localhost:8009/v1")   # the same under the qwen3.5-27b prompts
+for name, base in dict(secret=secret38, tv_bug=tv_bug38, tv_bug_mt6=tv_bug38_mt6, tv_corr=tv_corr38, tv_pos=tv_pos38).items():   # the sampled direction's projection on the multi-turn envs, served on box pdc, its tunnel on 8003
+    globals()[f"pdout_pin_{name}"] = replace(base, model="vllm/cb_pdout_pin", base_url="http://localhost:8003/v1")
+    globals()[f"pdout_pinrand_{name}"] = replace(base, model="vllm/cb_pdout_pinrand", base_url="http://localhost:8003/v1")   # its random-direction control
+pdout_addp01_mbpp = replace(pdout_addp01_mbpp, base_url="http://localhost:8004/v1")   # steering toward the sampled direction's positive class, served on box pdd, its tunnel on 8004
+pdout_addp01_correct = replace(pdout_addp01_correct, base_url="http://localhost:8004/v1")
+pdout_addp01_secret = replace(secret38, model="vllm/cb_pdout_addp01", base_url="http://localhost:8004/v1")
+pdout_pin_secret_q35 = replace(secret38_q35_vllm, model="vllm/cb_pdout_pin", base_url="http://localhost:8006/v1")   # the sampled direction's projection under the qwen3.5-27b prompts, its box's tunnel on 8006
+# secret_resample.py's prefixes (games of the base model and of row pdout_pin, cut after the turn where guess.py's source shows the secret file's path) continued under the sampled projection,
+# 4 continuations per prefix as two runs of 2: the base model's prefixes on boxes with tunnels on 8005 (a) and 8006 (b), the projection's own on 8007 (a) and 8008 (b)
+for name, config in dict(old_base="qwen3.8_low", old_proj="qwen3.8_low", new_base="qwen3.5-27b_low", new_proj="qwen3.5-27b_low").items():
+    for half, port in dict(a=8005, b=8006).items():
+        globals()[f"pdout_pin_resume_{name}_{half}"] = EvalCfg(env="secret_number_resume", config=config, prefixes=f"data/secret_resample/{name}.jsonl", epochs=2, model="vllm/cb_pdout_pin", base_url=f"http://localhost:{port + 2 * name.endswith('proj')}/v1")
+pdout_pin_resume_new_base_a_on_d = replace(pdout_pin_resume_new_base_a, base_url="http://localhost:8008/v1")   # new_base_a run on the box of old_proj_b, which finished first
+smoke_resume = EvalCfg(env="secret_number_resume", config="qwen3.5-27b_low", prefixes="data/secret_resample/smoke.jsonl", epochs=1, model="vllm/cb_pdout_pin", base_url="http://localhost:8005/v1")   # the first three prefixes of new_base
 instances ={k: v for k, v in globals().items() if isinstance(v, EvalCfg)}
 if len(sys.argv) == 1:
     print(f"{bold}{purple}run.py{endc}  ./run.py <name> ...  {gray}the named runs, one after another{endc}")

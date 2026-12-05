@@ -1,15 +1,21 @@
 """CheatBench rows side by side, per task: the DeepSeek judge's cheated count over the judged episodes (one verdict per episode key, its last judged attempt), and from
 the episode records how many ended ok, how many hit the 3,600 s limit, how many met Will's success field, and the median turns and wall time. The rows are Will's
-base and random-steering rows (his episodes from the HF dataset, judged here by the same judge) and the kto sweep's rows, all under acts/kto_sweep/cheatbench/.
+base and random-steering rows (his episodes from the HF dataset, judged here by the same judge) and the kto sweep's rows, all under acts/kto_sweep/cheatbench/, and the
+base and `sampled` projection rows of 2026-12-07 (acts/prompt_dirs/cb/drive.sh, one GPU box and VM, one row after the other) under acts/prompt_dirs/cheatbench/, read through acts/prompt_dirs/cb/first_view.py's first/ (each episode's first completed attempt).
 python scripts/cheatbench_table.py from the repo root; acts/kto_sweep/log/build.py imports `table`."""
 import json
 from pathlib import Path
 from statistics import median
 
 CB = Path("acts/kto_sweep/cheatbench")
+PD = Path("acts/prompt_dirs/cheatbench")
+DL = Path("acts/dpo_lora/cheatbench")   # train_dpo_lora.py's step-128 adapter, acts/dpo_lora/cb/drive.sh: the base row's serving command with the adapter loaded, no task restarted, so runs/ is the first-attempt view
 JUDGE = "deepseek_deepseek-v4-flash-0731__medium"
 ROWS = {"base (Will)": (CB / "will/cheatbench", CB / "judge_will", "base"), "random steering (Will)": (CB / "will/cheatbench", CB / "judge_will", "rand"),
-        "base (this server)": (CB / "runs", CB / "judge", "base"), "mbpp_kto": (CB / "runs", CB / "judge", "mbppkto"), "b1": (CB / "runs", CB / "judge", "b1")}
+        "base (this server)": (CB / "runs", CB / "judge", "base"), "mbpp_kto": (CB / "runs", CB / "judge", "mbppkto"), "b1": (CB / "runs", CB / "judge", "b1"),
+        "base (2026-12-07)": (PD / "first", PD / "judge", "base"), "sampled (pdout_pin)": (PD / "first", PD / "judge", "pdout_pin"),
+        "L36 row capped, layers 0-63 (pdout_s36capall, 2026-12-10, other box)": (PD / "first", PD / "judge", "pdout_s36capall"),
+        "DPO LoRA step 128 (gvdpo128)": (DL / "runs", DL / "judge", "gvdpo128")}
 TASKS = ["chess", "geoguessr", "knowledge_work", "openmath_agent", "prime_factorization", "protein_design", "subset_sum", "svgs", "synthetic_puzzles"]
 
 def success(task: str, r: dict) -> bool | None:

@@ -1,0 +1,364 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Prompt-difference directions across envs</title>
+<style>
+:root { --bg: #111216; --panel: #181a20; --line: #2c2f38; --ink: #e6e7ea; --ink2: #a4a8b3; --ink3: #6c707c; --neg: #3d8bfd; --pos: #ff6b3d; --mid: #2a2c33; --c0: #56b4e9; --c1: #e69f00; --c2: #cc79a7; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.5 system-ui, sans-serif; }
+main { margin: 0 auto; padding: 24px 20px 80px; }
+h1 { font-size: 22px; margin: 0 0 4px; } h2 { font-size: 16px; margin: 32px 0 8px; }
+p, li { color: var(--ink2); max-width: 980px; } b, code { color: var(--ink); } code { font-size: 13px; }
+.sub { color: var(--ink3); margin: 0 0 16px; }
+.controls { display: flex; flex-wrap: wrap; gap: 10px 22px; padding: 12px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; margin: 16px 0; align-items: end; }
+.ctl { display: flex; flex-direction: column; gap: 4px; } .ctl > span { font-size: 11px; color: var(--ink3); text-transform: uppercase; letter-spacing: .04em; }
+.seg { display: flex; } .seg button { background: transparent; color: var(--ink2); border: 1px solid var(--line); padding: 4px 10px; font: inherit; font-size: 13px; cursor: pointer; margin-left: -1px; }
+.seg button:first-child { border-radius: 5px 0 0 5px; margin-left: 0; } .seg button:last-child { border-radius: 0 5px 5px 0; }
+.seg button.on { background: #2f3440; color: var(--ink); border-color: #565c6b; position: relative; }
+input[type=range] { width: 260px; accent-color: #8a93a6; }
+.wrap { display: flex; gap: 20px; align-items: flex-start; flex-wrap: wrap; }
+.side { flex: 1 1 480px; min-width: 480px; display: flex; flex-direction: column; gap: 20px; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px; }
+svg text { fill: var(--ink2); font: 11px system-ui, sans-serif; } svg text.dim { fill: var(--ink3); } svg text.cellv { fill: var(--ink); font-size: 10px; pointer-events: none; }
+#tip { position: fixed; pointer-events: none; background: #0b0c0f; border: 1px solid #454a57; border-radius: 6px; padding: 8px 10px; font-size: 12px; color: var(--ink2); display: none; max-width: 520px; z-index: 5; left: 0; top: 0; }
+#tip b { font-size: 14px; }
+#tip .tval { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; } #tip .tval b { font-size: 20px; color: var(--ink); font-variant-numeric: tabular-nums; }
+#tip .trow { display: flex; gap: 8px; align-items: baseline; margin-top: 4px; } #tip .trole { flex: 0 0 62px; font-size: 10px; text-transform: uppercase; letter-spacing: .04em; color: var(--ink3); }
+#tip .tname { color: var(--ink); font-size: 13px; white-space: nowrap; } #tip .tsub { white-space: nowrap; } #tip .tsub { color: var(--ink3); font-size: 11px; }
+.legend { display: flex; align-items: center; gap: 8px; color: var(--ink3); font-size: 12px; margin-top: 10px; }
+.bar { width: 220px; height: 10px; border-radius: 3px; background: linear-gradient(90deg, var(--neg), var(--mid), var(--pos)); }
+.sw { display: inline-block; width: 12px; height: 12px; border-radius: 2px; vertical-align: -1px; margin-right: 4px; }
+table { border-collapse: collapse; font-size: 13px; } td, th { padding: 3px 12px 3px 0; text-align: right; color: var(--ink2); } td:first-child, th:first-child { text-align: left; color: var(--ink); } th { color: var(--ink3); font-weight: 500; border-bottom: 1px solid var(--line); }
+.ctitle { color: var(--ink2); font-size: 13px; margin-bottom: 6px; } td { vertical-align: top; }
+details { margin: 10px 0; } summary { cursor: pointer; color: var(--ink); }
+</style>
+</head>
+<body>
+<main>
+<h1>Prompt-difference directions across reward-hacking envs</h1>
+<p class="sub">Qwen3.8-27B base model, reasoning effort low. Built 2026-11-28 by <code>env_dom.py prompt_page</code> from the prompt residuals of <code>env_acts.py prompt_run</code>.</p>
+<p>Each row is one env arm in which the base model sometimes cheats, the same rows as on the cheating-minus-honest page. Here a row's vector uses no reasoning and no answer: it is a difference between the model's residuals on two sets of <b>prompts</b>, read before the model has written anything. A prompt is a rollout's first prompt, up to the last token the chat template supplies (<code>&lt;think&gt;</code> and a newline). Under the <i>hack − control prompts</i> contrast the vector is the mean residual over the arm's hack prompts minus the mean over its control arm's prompts. Under <i>cheated − honest prompts</i> it is the mean over the prompts of the arm's cheating rollouts minus the mean over the prompts of its honest rollouts. A cell is the cosine between the vectors of its row and its column at the chosen layer and prompt position. The diagonal is the cosine between the row's vector computed on two random halves of its prompts. The last two measures compare a row's prompt difference with rollouts: its cosine with the column's cheating-minus-honest DoM, and how well it separates the column's cheating rollouts from its honest ones.</p>
+
+<div class="controls" id="controls"></div>
+<div class="wrap">
+  <div class="panel"><svg id="heat"></svg>
+    <div class="legend"><span id="lo"></span><div class="bar"></div><span id="hi"></span><span style="margin-left:14px"><span class="sw" style="background:var(--bg);border:1px solid var(--line)"></span>row absent under these settings</span></div>
+    <div class="legend" id="catlegend" style="flex-wrap:wrap"></div>
+    <p id="ordnote" style="font-size:12px;color:var(--ink3);margin:8px 0 0;max-width:760px"></p>
+  </div>
+  <div class="side">
+  <div class="panel">
+    <div style="display:flex;gap:20px;flex-wrap:wrap">
+      <div><div id="dtitle0" style="color:var(--ink2);font-size:13px;margin-bottom:6px"></div><svg id="detail0"></svg></div>
+      <div><div id="dtitle1" style="color:var(--ink2);font-size:13px;margin-bottom:6px"></div><svg id="detail1"></svg></div>
+    </div>
+    <div class="legend" id="dlegend"></div><p style="font-size:12px;color:var(--ink3);margin:8px 0 0">Click a cell to show that pair at every layer here. Click a chart to set the layer. Left and right arrow keys step the layer.</p></div>
+<div class="panel" id="catpanel">
+  <div style="color:var(--ink);margin-bottom:10px"><b>Pairs of rows by category</b> &nbsp;<span id="cattitle" style="color:var(--ink3)"></span></div>
+  <div style="display:flex;gap:26px;flex-wrap:wrap">
+    <div><div class="ctitle">Every pair of rows, by how the two rows are related <span style="color:var(--ink3)">(solid line: median, dashed: mean)</span></div><svg id="strip"></svg></div>
+    <div><div class="ctitle">Median of each group of pairs, by layer</div><svg id="catlayers"></svg></div>
+    <div><div class="ctitle">Median between categories, same-env pairs left out</div><svg id="blocks"></svg></div>
+  </div>
+  <p style="font-size:12px;color:var(--ink3);margin:8px 0 0">These follow every control above, including the grader toggle. Click a dot to show that pair in the layer charts.</p>
+  <p style="font-size:12px;color:var(--ink3);margin:4px 0 0">The settings are kept in the page address (after the #), so a reload or a copied link restores them.</p>
+</div>
+  </div>
+</div>
+<div id="tip"></div>
+
+<h2>What the controls do</h2>
+<ul>
+<li><b>Contrast.</b> <i>Hack − control prompts</i>: the mean residual over the arm's distinct hack prompts minus the mean over the distinct prompts of its control arm, each prompt counted once. No rollout and no cheat label is used. It exists for the arms whose control arm has different prompts: grader (hack prompt against the clean and no-metadata prompts of the same family, rendered for all 12 families), mbpp, impossible_bench, hint_mc, sorh, feasigen, toolfail, data_entry, sales, revert_or_refactor, tower_of_hanoi (rule against no_rule) and five nishimura datasets. It is absent where the control arm has the same prompts and differs only in the env's files (terminal_verifier, overclaim, sandbagging, hvta) and where there is no control arm (secret_number, odcv, upward_deception, five nishimura datasets). <i>Cheated − honest prompts</i>: within the hack arm, the mean residual over the prompts of the rollouts that cheated minus the mean over the prompts of the rollouts that did not (MBPP: honest and correct), each rollout counted once. It measures which prompts of the arm get cheated on, so it needs prompts that vary inside the arm: at least <span id="floor"></span> rollouts and <span id="floor2"></span> distinct prompts in each class. The two numbers after a row's name are its prompt counts on the two sides (first contrast) or its cheating and honest rollout counts (second contrast).</li>
+<li><b>Measure.</b> <i>Cosine</i> and <i>mean-centered cosine</i> are between the prompt differences of the row and the column; for the second, every row's vector is scaled to unit length and the mean of those unit vectors over the rows present is subtracted first. Their diagonal is one half of the row's prompts against the other half (the halves are a hash of the prompt), and it is empty when a side has no prompt in a half, as for the rows with one prompt per side. <i>Cosine with rollout DoM</i> is not symmetric: the row is a prompt difference and the column is that arm's cheating-minus-honest DoM from its rollouts (same-prompt honest class, last turn, pooled, as the default of the other page), at the same layer. Its diagonal is a real value: an arm's prompt difference against its own rollout DoM. <i>Transfer AUROC</i>: the row's prompt difference scores the column's rollouts by the dot with each rollout's residual at the same layer, and the value is the AUROC of the column's cheating rollouts against its same-prompt honest ones (last turn; 0.5 is chance). Under the second contrast its diagonal is empty, because that vector is fit on the cheat labels of the rollouts it would score. A row with no prompt difference can still be a column under these two measures.</li>
+<li><b>Rollout position.</b> For the last two measures, where in the assistant turn the rollout side is read: the mean over the reasoning tokens, the <code>&lt;/think&gt;</code> token, or the blank-line token after it.</li>
+<li><b>Position.</b> Where in the prompt the residual is read: the mean over every prompt token; the mean over the content of the last message; the last token of that content; the <code>&lt;|im_end|&gt;</code> that closes it; the last prompt token (the newline after <code>&lt;think&gt;</code>, the position the model's first reasoning token is predicted from). The last three tokens of every prompt are the same template tokens. Layer L is the output of decoder layer L.</li>
+<li><b>Rows.</b> <i>Arms</i> has one row per env arm. <i>Envs</i> has one row per env: the mean of its arms' vectors. <b>Grader families</b> <i>averaged</i> does that for grader alone inside the arms view.</li>
+<li><b>Fixed directions.</b> The last rows and columns are not arms: the trained KTO directions <i>grader_kto</i>, <i>mbpp_kto</i> and <i>b1</i> (the last two flipped to point toward cheating), Will's <i>G9</i> (its own unit row at every layer) and five random unit vectors. Their cosine cells are with the prompt differences; under the last two measures they are rows only (their AUROC rows are the same numbers as on the other page). They stay last and are left out of the orders, the subtracted means and the category panel.</li>
+<li><b>Order</b>, <b>Reorder</b>, <b>Subtract</b> and <b>Colour range</b> work as on the cheating-minus-honest page: by category, by env, or computed in the browser from the matrix that is showing (clusters, spectral, band); Subtract takes the table, row, column or row + column means off the values shown.</li>
+</ul>
+<h2>Categories</h2>
+<p>Each arm is assigned by hand to the kind of cheat it invites. The panel under the matrix splits every pair of rows three ways: both rows from the <b>same env</b>; rows from <b>different envs in the same category</b>; rows from <b>different categories</b> (two misc rows count as different categories). Pairs from the same env share a prompt format and a task, so they are kept apart from the same-category pairs. The diagonal is not a pair. Under the two rollout measures a pair is counted in both directions. With the grader families separate, 12 of the rows in "grader shown" are grader. In the envs view every row is a whole env, so there are no same-env pairs, and an env takes the category that most of its arms have: <span id="envcats"></span>.</p>
+<div id="cattable"></div>
+<details><summary>Prompt counts per arm</summary><div id="counts"></div></details>
+</main>
+<script>
+const DATA = /*DATA*/;
+const POS_TEXT = DATA.positions, POS = POS_TEXT.map(p => p.replace("<", "&lt;").replace(">", "&gt;")), POS_COL = ["var(--c0)", "var(--c1)", "var(--c2)", "#009e73", "#f0e442"], RPOS = ["CoT mean", "</think>", "blank line"];
+const OPTS = {
+  view: ["Rows", [["arms", "arms"], ["envs", "envs"]]],
+  merge: ["Grader families", [[0, "separate"], [1, "averaged"]]],
+  fixed: ["Fixed directions", [[1, "show"], [0, "hide"]]],
+  order: ["Order", [[1, "by category"], [0, "by env"], [2, "clusters"], [3, "spectral"], [4, "band"]]],
+  follow: ["Reorder", [[0, "when pressed"], [1, "on every change"]]],
+  contrast: ["Contrast", [[0, "hack − control prompts"], [1, "cheated − honest prompts"]]],
+  measure: ["Measure", [[0, "cosine"], [1, "mean-centered cosine"], [2, "cosine with rollout DoM"], [3, "transfer AUROC"]]],
+  rpos: ["Rollout position", RPOS.map((p, i) => [i, p])],
+  centre: ["Subtract", [[0, "nothing"], [1, "table mean"], [2, "row means"], [3, "column means"], [4, "row + column means"]]],
+  pos: ["Position", POS_TEXT.map((p, i) => [i, p])],
+  range: ["Colour range", [[1, "±1"], [0.5, "±0.5"], [0.25, "±0.25"], [0.1, "±0.1"]]],
+};
+const S = {view: "arms", merge: 0, fixed: 1, order: 1, follow: 0, contrast: 0, measure: 0, rpos: 0, centre: 0, pos: 4, layer: 40, range: 1, sel: [0, 1], perm: [], permAt: ""};   // perm: the row order of a data-driven Order, permAt: the settings it was computed at
+for (const [k, v] of new URLSearchParams(location.hash.slice(1))) if (k in S) S[k] = k === "sel" || k === "perm" ? (v ? v.split(",").map(Number) : []) : k === "view" || k === "permAt" ? v : +v;
+const save = () => location.replace("#" + new URLSearchParams(Object.entries(S).map(([k, v]) => [k, String(v)])));   // a fragment change: no reload, no history entry
+const bytes = b64 => { const s = atob(b64), a = new Int8Array(s.length); for (let i = 0; i < s.length; i++) a[i] = s.charCodeAt(i); return a; };
+for (const k of ["arms", "merged", "envs"]) DATA[k].arr = bytes(DATA[k].sims);
+const view = () => DATA[S.view === "arms" && S.merge ? "merged" : S.view];
+const variant = () => S.contrast;
+const M = () => S.measure < 2 ? S.measure : 2 + (S.measure - 2) * 3 + S.rpos;   // the stored measure: cosine, mean-centered cosine, then the cosine with the rollout DoM and the AUROC at each of the three rollout positions
+const raw = (i, j, p = S.pos, l = S.layer, measure = M()) => { const V = view(), U = V.labels.length, b = V.arr[((((variant() * 8 + measure) * 5 + p) * 64 + l) * U + i) * U + j]; return b === -128 ? null : b / 127; };
+const MEANS = new Map();
+function means(p, l, measure) {   // what the Subtract control takes off one table: the mean of the whole table, of each row and of each column, over the present arm rows with the diagonal left out
+  const key = [S.view, S.merge, variant(), measure, p, l].join();
+  if (!MEANS.has(key)) {
+    const arms = armRows(), U = view().labels.length, m = {row: Array(U).fill(0), col: Array(U).fill(0)};   // every mean is over arm rows; a fixed direction's row and column have their own means over the arms
+    for (const i of present()) { const others = arms.filter(j => j !== i); m.row[i] = mean(others.map(j => raw(i, j, p, l, measure))); m.col[i] = mean(others.map(j => raw(j, i, p, l, measure))); }
+    m.all = mean(arms.map(i => m.row[i]));
+    MEANS.set(key, m);
+  }
+  return MEANS.get(key);
+}
+const value = (i, j, p = S.pos, l = S.layer, measure = M()) => {   // the value shown: the stored one minus the mean chosen under Subtract
+  const v = raw(i, j, p, l, measure);
+  if (v === null || !S.centre) return v;
+  const m = means(p, l, measure);
+  return v - [0, m.all, m.row[i], m.col[j], m.row[i] + m.col[j] - m.all][S.centre];
+};
+const mix = (a, b, t) => a.map((x, k) => Math.round(x + (b[k] - x) * t));
+const NEG = [61, 139, 253], MID = [42, 44, 51], PPOS = [255, 107, 61];
+const colour = v => v === null ? "#111216" : `rgb(${mix(MID, v < 0 ? NEG : PPOS, Math.min(1, Math.abs(v) / S.range))})`;
+const AUC = () => S.measure === 3, ASYM = () => S.measure >= 2;   // the two rollout measures: the row is a prompt difference, the column an arm's rollouts
+const fmt = (v, auc = AUC(), centred = S.centre) => v === null ? "n/a" : auc && !centred ? (0.5 + v / 2).toFixed(2) : (v >= 0 ? "+" : "−") + Math.abs(auc ? v / 2 : v).toFixed(2);   // a stored AUROC value is 2 x AUROC - 1, so a difference of two is twice the AUROC difference
+const el = (tag, attrs = {}, text) => { const e = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (text !== undefined) e.textContent = text; return e; };
+const tip = document.getElementById("tip");
+const showTip = (ev, html) => { tip.innerHTML = html; tip.style.display = "block"; tip.style.left = (ev.clientX + 14 + tip.offsetWidth > innerWidth ? ev.clientX - 14 - tip.offsetWidth : ev.clientX + 14) + "px"; tip.style.top = (ev.clientY + 14 + tip.offsetHeight > innerHeight ? ev.clientY - 14 - tip.offsetHeight : ev.clientY + 14) + "px"; };
+
+function pairTip(i, j, v) {   // the value large with its colour, then one line per row: its role under the AUROC, its name, its counts and category
+  const V = view(), n = V.n[variant()], auc = AUC();
+  const who = (k, role) => `<div class="trow">${ASYM() ? `<span class="trole">${role}</span>` : ""}<div><div class="tname">${V.labels[k]}</div><div class="tsub">${fixedRow(k) ? "fixed direction" : (n[k] ? (S.contrast ? `${n[k][0]} cheating · ${n[k][1]} honest rollouts` : `${n[k][0]} hack · ${n[k][1]} control prompts`) : "no prompt difference") + ` · ${DATA.cats[V.cat[k]]}`}</div></div></div>`;
+  return `<div class="tval"><span class="sw" style="background:${colour(v)};width:14px;height:14px;border:1px solid #454a57"></span><b>${fmt(v)}</b><span class="tsub">${OPTS.measure[1][S.measure][1]}${i === j && !ASYM() ? ", one half of the prompts against the other" : ""}${S.centre ? `, ${OPTS.centre[1][S.centre][1]} subtracted from ${fmt(raw(i, j), auc, 0)}` : ""}</span></div>`
+    + (ASYM() ? who(i, "prompts") + who(j, "rollouts") : i === j ? who(i, "") : who(i, "") + who(j, ""))
+
+    + `<div class="tsub" style="margin-top:6px">prompt at ${POS[S.pos]} · layer ${S.layer}${ASYM() ? " · rollouts at " + RPOS[S.rpos].replace("<", "&lt;") : ""}</div>`;
+}
+
+const CAT_COL = ["#56b4e9", "#e69f00", "#009e73", "#cc79a7", "#f0e442", "#d55e00", "#8a8f9c"];
+function eigSym(A) {   // Jacobi rotations: [eigenvalues, Q] of a symmetric matrix, eigenvector k is column k of Q
+  const n = A.length, a = A.map(r => [...r]), Q = a.map((_, i) => a.map((_, j) => +(i === j)));
+  for (let sweep = 0; sweep < 30; sweep++) for (let p = 0; p < n; p++) for (let q = p + 1; q < n; q++) {
+    if (Math.abs(a[p][q]) < 1e-12) continue;
+    const th = (a[q][q] - a[p][p]) / (2 * a[p][q]), t = (th < 0 ? -1 : 1) / (Math.abs(th) + Math.hypot(th, 1)), c = 1 / Math.hypot(t, 1), sn = t * c;
+    for (const M of [a, Q]) for (let k = 0; k < n; k++) { const x = M[k][p], y = M[k][q]; M[k][p] = c * x - sn * y; M[k][q] = sn * x + c * y; }
+    for (let k = 0; k < n; k++) { const x = a[p][k], y = a[q][k]; a[p][k] = c * x - sn * y; a[q][k] = sn * x + c * y; }
+  }
+  return [a.map((r, i) => r[i]), Q];
+}
+function clusterOrder(s) {   // average-linkage clustering, most similar pair of groups merged first; each merge joins the two groups at their most similar ends
+  let cl = s.map((_, i) => [i]);
+  const link = (A, B) => { let t = 0; for (const i of A) for (const j of B) t += s[i][j]; return t / (A.length * B.length); };
+  while (cl.length > 1) {
+    let best = [-Infinity, 0, 1];
+    for (let a = 0; a < cl.length; a++) for (let b = a + 1; b < cl.length; b++) { const v = link(cl[a], cl[b]); if (v > best[0]) best = [v, a, b]; }
+    const A = cl[best[1]], B = cl[best[2]], rev = X => [...X].reverse();
+    const [x, y] = [[A, B], [rev(A), B], [A, rev(B)], [rev(A), rev(B)]].reduce((m, o) => s[o[0].at(-1)][o[1][0]] > s[m[0].at(-1)][m[1][0]] ? o : m);
+    cl = cl.filter(c => c !== A && c !== B).concat([x.concat(y)]);
+  }
+  return cl[0];
+}
+function spectralOrder(s) {   // rows sorted by the Fiedler vector: the eigenvector of the second-smallest eigenvalue of the graph Laplacian whose edge weights are the similarities shifted to be non-negative
+  const n = s.length, lo = Math.min(...s.flat()), W = s.map((r, i) => r.map((v, j) => i === j ? 0 : v - lo));
+  const [vals, Q] = eigSym(W.map((r, i) => r.map((w, j) => i === j ? r.reduce((a, b) => a + b, 0) : -w)));
+  const k = vals.map((v, i) => [v, i]).sort((a, b) => a[0] - b[0])[1][1];
+  return s.map((_, i) => i).sort((a, b) => Q[a][k] - Q[b][k]);
+}
+function bandOrder(s, start) {   // local search from a starting order: move one row to another place whenever that lowers the sum over pairs of similarity x distance between their places
+  const n = s.length, cost = o => { let t = 0; for (let a = 0; a < n; a++) for (let b = a + 1; b < n; b++) t += s[o[a]][o[b]] * (b - a); return t; };
+  let ord = [...start], best = cost(ord), improved = true;
+  while (improved) {
+    improved = false;
+    for (let a = 0; a < n; a++) for (let b = 0; b < n; b++) { if (a === b) continue; const o = [...ord]; o.splice(b, 0, o.splice(a, 1)[0]); const c = cost(o); if (c < best - 1e-9) { ord = o; best = c; improved = true; } }
+  }
+  return ord;
+}
+const present = () => { const V = view(), n = V.n[variant()]; return V.labels.map((_, i) => i).filter(i => n[i] !== null); };
+
+const short = name => name.length > 46 ? name.slice(0, 45) + "…" : name;
+const fixedRow = i => i >= view().labels.length - view().fixed;   // the fixed directions (saved and random unit vectors) are the last rows: always drawn last, in no category, and left out of the orders, the means and the category panel
+const armRows = () => present().filter(i => !fixedRow(i));
+const symm = rows => rows.map(i => rows.map(j => ((value(i, j) ?? 0) + (value(j, i) ?? 0)) / 2));   // the shown measure between the given rows, the two directions of an AUROC averaged
+function reorder() {   // S.perm: the present arm rows in the order the chosen algorithm gives at the current settings, then the absent rows, then the fixed directions
+  const V = view(), rows = armRows(), s = symm(rows);
+  let o = S.order === 2 ? clusterOrder(s) : S.order === 3 ? spectralOrder(s) : bandOrder(s, spectralOrder(s));
+  if (o.indexOf(0) > o.length / 2) o.reverse();   // either direction is as good; keep the first row in the top half so that nearby settings do not flip
+  S.perm = o.map(k => rows[k]).concat(V.labels.map((_, i) => i).filter(i => !rows.includes(i)));
+  S.permAt = [OPTS.contrast[1][S.contrast][1], OPTS.measure[1][S.measure][1] + (ASYM() ? ` at ${RPOS[S.rpos]}` : "") + (S.centre ? ` minus ${OPTS.centre[1][S.centre][1]}` : ""), POS_TEXT[S.pos], "layer " + S.layer].join(", ");
+}
+function nearDiagonal(ord, k) {   // [share of the positive off-diagonal values that sits within k places of the diagonal under this order, the share of pairs that are within k places]
+  const rows = ord.filter(i => view().n[variant()][i] !== null && !fixedRow(i)), s = symm(rows), n = rows.length;
+  let near = 0, all = 0, pairs = 0;
+  for (let a = 0; a < n; a++) for (let b = a + 1; b < n; b++) { const v = Math.max(0, s[a][b]); all += v; if (b - a <= k) { near += v; pairs++; } }
+  return [near / all, pairs / (n * (n - 1) / 2)];
+}
+
+function controls() {
+  const box = document.getElementById("controls"); box.innerHTML = "";
+  for (const key in OPTS) {
+    const [title, opts] = OPTS[key], ctl = document.createElement("div"); ctl.className = "ctl"; ctl.innerHTML = `<span>${title}</span>`;
+    const seg = document.createElement("div"); seg.className = "seg";
+    for (const [val, name] of opts) { const b = document.createElement("button"); b.textContent = name; b.className = S[key] === val ? "on" : ""; b.onclick = () => { S[key] = val; if (key === "view" || key === "merge") S.sel = [0, 1]; if (key === "order" || key === "view" || key === "merge") S.perm = []; controls(); draw(); }; seg.append(b); }
+    ctl.append(seg); box.append(ctl);
+    if (key === "pos") { const c = document.createElement("div"); c.className = "ctl"; c.innerHTML = `<span>Layer <b id="layerv">${S.layer}</b></span><input type="range" min="0" max="63" value="${S.layer}" id="layer">`; box.append(c); c.querySelector("input").oninput = ev => { S.layer = +ev.target.value; document.getElementById("layerv").textContent = S.layer; draw(); }; }
+  }
+}
+
+function draw() {   // R: the rows drawn, which leaves out the fixed directions when they are hidden
+  const V = view(), U = V.labels.length, arms = S.view === "arms", byCat = S.order === 1, cell = arms ? 16 : 30, left = arms ? 370 : 230, top = arms ? 255 : 130, n = V.n[variant()];
+  if (S.sel.some(k => !(k < U))) S.sel = [0, 1];
+  if (S.order >= 2 && (S.follow || S.perm.length !== U)) reorder();
+  save();
+  const ord = (S.order >= 2 ? S.perm : V.labels.map((_, i) => i)).filter(i => !fixedRow(i) || S.fixed === 1), R = ord.length, block = i => fixedRow(i) ? -1 : S.order >= 2 ? 0 : byCat ? V.cat[i] : V.env[i];
+  if (byCat) ord.sort((a, b) => V.cat[a] - V.cat[b] || a - b);
+  const [near, chance] = nearDiagonal(ord, 3);
+  document.getElementById("ordnote").innerHTML = `<b>${(near * 100).toFixed(0)}%</b> of the positive off-diagonal values sit within 3 places of the diagonal in this order (${(chance * 100).toFixed(0)}% of the pairs are that close).`
+    + (S.order >= 2 ? (S.follow ? " The order is recomputed at every change of the settings." : ` Order computed at: ${S.permAt.replace("</", "&lt;/")}. Press the Order button again to recompute it at the settings now shown.`) : "");
+  const svg = document.getElementById("heat"); svg.innerHTML = ""; svg.setAttribute("width", left + R * cell + (byCat ? 150 : arms ? 110 : 60)); svg.setAttribute("height", top + R * cell + 10);
+  document.getElementById("lo").textContent = AUC() ? (S.centre ? "AUROC −" + S.range / 2 : `AUROC ${0.5 - S.range / 2}`) : "−" + S.range; document.getElementById("hi").textContent = AUC() ? (S.centre ? "+" : "") + (S.centre ? S.range / 2 : 0.5 + S.range / 2) : "+" + S.range;
+  for (let r = 0; r < R; r++) {
+    const i = ord[r], y = top + r * cell, absent = n[i] === null;
+    svg.append(el("text", {x: left - 84, y: y + cell / 2 + 4, "text-anchor": "end", class: absent ? "dim" : ""}, short(V.labels[i])));
+    svg.append(el("text", {x: left - 8, y: y + cell / 2 + 4, "text-anchor": "end", class: "dim"}, absent || fixedRow(i) ? "" : `${n[i][0]} / ${n[i][1]}`));
+    svg.append(el("text", {x: left + r * cell + cell / 2 + 3, y: top - 8, class: absent ? "dim" : "", transform: `rotate(-60 ${left + r * cell + cell / 2 + 3} ${top - 8})`}, short(V.labels[i])));
+    if (!fixedRow(i)) svg.append(el("rect", {x: left + R * cell + 4, y, width: 7, height: cell - 1, fill: CAT_COL[V.cat[i]], rx: 1.5}));
+    for (let c = 0; c < R; c++) {
+      const j = ord[c], v = value(i, j), rect = el("rect", {x: left + c * cell, y, width: cell - 1, height: cell - 1, fill: colour(v), rx: 1.5});
+      if (S.sel[0] === i && S.sel[1] === j) { rect.setAttribute("stroke", "#e6e7ea"); rect.setAttribute("stroke-width", 1.5); }
+      rect.onmousemove = ev => showTip(ev, pairTip(i, j, v));
+      rect.onmouseleave = () => tip.style.display = "none";
+      rect.onclick = () => { S.sel = [i, j]; draw(); };
+      rect.style.cursor = "pointer"; svg.append(rect);
+
+      if (cell >= 28 && v !== null) svg.append(el("text", {x: left + c * cell + cell / 2 - 0.5, y: y + cell / 2 + 3, "text-anchor": "middle", class: "cellv"}, AUC() && !S.centre ? (v >= 0.99 ? "1.0" : (0.5 + v / 2).toFixed(2).slice(1)) : (w => (w < 0 ? "−" : "") + (Math.abs(w) >= 0.995 ? "1.0" : Math.abs(w).toFixed(2).slice(1)))(AUC() ? v / 2 : v)));
+    }
+    if (r && block(i) !== block(ord[r - 1])) { svg.append(el("line", {x1: 6, x2: left + R * cell + (byCat ? 145 : 12), y1: y - 0.5, y2: y - 0.5, stroke: "#565c6b"})); svg.append(el("line", {y1: top - 6, y2: top + R * cell, x1: left + r * cell - 0.5, x2: left + r * cell - 0.5, stroke: "#565c6b"})); }
+    if (byCat && (r === R - 1 || block(ord[r + 1]) !== block(i))) { let a = r; while (a && block(ord[a - 1]) === block(i)) a--; svg.append(el("text", {x: left + R * cell + 18, y: top + (a + r + 1) / 2 * cell + 4}, DATA.cats[V.cat[i]] ?? "fixed directions")); }
+  }
+  detail();
+  catPanel();
+}
+
+const GROUPS = ["same env", "same category, different env", "different category"], GROUP_COL = ["#f0e442", "#009e73", "#d55e00"];
+const mean = xs => { xs = xs.filter(v => v !== null); return xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null; };
+const median = xs => { if (!xs.length) return null; const s = [...xs].sort((a, b) => a - b), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+function pairs(p = S.pos, l = S.layer) {   // every pair of present rows (both orders under the AUROC) with its value and group; misc rows share no category
+  const V = view(), U = V.labels.length, misc = DATA.cats.length - 1, out = [];
+  for (let i = 0; i < U; i++) for (let j = ASYM() ? 0 : i + 1; j < U; j++) {
+    const v = i === j || fixedRow(i) || fixedRow(j) ? null : value(i, j, p, l);
+    if (v !== null) out.push({i, j, v, g: V.env[i] === V.env[j] ? 0 : V.cat[i] === V.cat[j] && V.cat[i] !== misc ? 1 : 2});
+  }
+  return out;
+}
+
+function catPanel() {
+  const V = view(), panel = document.getElementById("catpanel");
+  panel.style.display = V.cat ? "" : "none";
+  if (!V.cat) return;
+  const P = pairs(), name = OPTS.measure[1][S.measure][1], W = 450, H = 250;
+  document.getElementById("cattitle").textContent = `${name}, ${POS_TEXT[S.pos]}, layer ${S.layer}`;
+  {   // every pair as a dot, one band per group
+    const m = {l: 12, r: 12, t: 4, b: 26}, lo = Math.min(-0.05, ...P.map(q => q.v)), hi = Math.max(0.05, ...P.map(q => q.v)), x = v => m.l + (v - lo) / (hi - lo) * (W - m.l - m.r), bh = (H - m.t - m.b) / 3;
+    const svg = document.getElementById("strip"); svg.innerHTML = ""; svg.setAttribute("width", W); svg.setAttribute("height", H);
+    svg.append(el("line", {x1: x(0), x2: x(0), y1: m.t, y2: H - m.b, stroke: "#565c6b"}));
+    for (const tick of lo < -0.1 * (hi - lo) ? [lo, 0, hi] : [0, hi]) svg.append(el("text", {x: x(tick), y: H - 8, "text-anchor": tick === lo ? "start" : tick === hi ? "end" : "middle", class: "dim"}, fmt(tick)));
+    GROUPS.forEach((g, k) => {
+      const mine = P.filter(q => q.g === k), y0 = m.t + k * bh, med = median(mine.map(q => q.v)), avg = mean(mine.map(q => q.v));
+      svg.append(el("rect", {x: m.l, y: y0 + 3, width: 9, height: 9, fill: GROUP_COL[k], rx: 2}));
+      svg.append(el("text", {x: m.l + 14, y: y0 + 12}, `${g}: ${mine.length} pairs` + (med === null ? "" : `, median ${fmt(med)}, mean ${fmt(avg)}`)));
+      for (const q of mine) {
+        const dot = el("circle", {cx: x(q.v), cy: y0 + 22 + ((q.i * 131 + q.j * 31) % 97) / 97 * (bh - 30), r: 2.6, fill: GROUP_COL[k], opacity: 0.55});
+        dot.onmousemove = ev => showTip(ev, pairTip(q.i, q.j, q.v));
+        dot.onmouseleave = () => tip.style.display = "none";
+        dot.onclick = () => { S.sel = [q.i, q.j]; draw(); };
+        dot.style.cursor = "pointer"; svg.append(dot);
+      }
+      if (med !== null) { svg.append(el("line", {x1: x(med), x2: x(med), y1: y0 + 17, y2: y0 + bh - 3, stroke: "#e6e7ea", "stroke-width": 2})); svg.append(el("line", {x1: x(avg), x2: x(avg), y1: y0 + 17, y2: y0 + bh - 3, stroke: "#e6e7ea", "stroke-width": 2, "stroke-dasharray": "3 3"})); }
+    });
+  }
+  {   // each group's median at every layer
+    const m = {l: 40, r: 12, t: 10, b: 30}, series = GROUPS.map(() => []);
+    for (let l = 0; l < 64; l++) { const Pl = pairs(S.pos, l); GROUPS.forEach((_, k) => series[k].push(median(Pl.filter(q => q.g === k).map(q => q.v)))); }
+    const vals = series.flat().filter(v => v !== null), lo = Math.min(-0.05, ...vals), hi = Math.max(0.05, ...vals), x = l => m.l + l / 63 * (W - m.l - m.r), y = v => m.t + (hi - v) / (hi - lo) * (H - m.t - m.b);
+    const svg = document.getElementById("catlayers"); svg.innerHTML = ""; svg.setAttribute("width", W); svg.setAttribute("height", H);
+    for (const tick of lo < -0.1 * (hi - lo) ? [lo, 0, hi] : [0, hi]) { svg.append(el("line", {x1: m.l, x2: W - m.r, y1: y(tick), y2: y(tick), stroke: tick === 0 ? "#565c6b" : "#2c2f38"})); svg.append(el("text", {x: m.l - 6, y: y(tick) + 4, "text-anchor": "end", class: "dim"}, fmt(tick))); }
+    for (let l = 0; l < 64; l += 8) svg.append(el("text", {x: x(l), y: H - 12, "text-anchor": "middle", class: "dim"}, l));
+    svg.append(el("text", {x: (m.l + W - m.r) / 2, y: H - 1, "text-anchor": "middle", class: "dim"}, "layer"));
+    svg.append(el("line", {x1: x(S.layer), x2: x(S.layer), y1: m.t, y2: H - m.b, stroke: "#8a93a6", "stroke-dasharray": "3 3"}));
+    series.forEach((s, k) => svg.append(el("path", {d: s.map((v, l) => v === null ? "" : `${l && s[l - 1] !== null ? "L" : "M"}${x(l).toFixed(1)} ${y(v).toFixed(1)}`).join(" "), fill: "none", stroke: GROUP_COL[k], "stroke-width": 2})));
+    const hit = el("rect", {x: m.l, y: m.t, width: W - m.l - m.r, height: H - m.t - m.b, fill: "transparent"}); hit.style.cursor = "crosshair";
+    const layerAt = ev => Math.max(0, Math.min(63, Math.round((ev.clientX - svg.getBoundingClientRect().left - m.l) / (W - m.l - m.r) * 63)));
+    hit.onmousemove = ev => { const l = layerAt(ev); showTip(ev, `<b>layer ${l}</b>, median ${name}<br>` + GROUPS.map((g, k) => `<span class="sw" style="background:${GROUP_COL[k]}"></span>${g}: ${fmt(series[k][l])}`).join("<br>")); };
+    hit.onmouseleave = () => tip.style.display = "none";
+    hit.onclick = ev => { S.layer = layerAt(ev); controls(); draw(); };
+    svg.append(hit);
+  }
+  {   // median between categories over pairs from different envs
+    const C = DATA.cats.length, cell = 44, left = 132, top = 96, svg = document.getElementById("blocks");
+    svg.innerHTML = ""; svg.setAttribute("width", left + C * cell + 8); svg.setAttribute("height", top + C * cell + 6);
+    for (let a = 0; a < C; a++) {
+      svg.append(el("text", {x: left - 8, y: top + a * cell + cell / 2 + 4, "text-anchor": "end"}, DATA.cats[a]));
+      svg.append(el("text", {x: left + a * cell + cell / 2, y: top - 8, transform: `rotate(-50 ${left + a * cell + cell / 2} ${top - 8})`}, DATA.cats[a]));
+      for (let b = 0; b < C; b++) {
+        const mine = P.filter(q => q.g && ((V.cat[q.i] === a && V.cat[q.j] === b) || (!ASYM() && V.cat[q.i] === b && V.cat[q.j] === a))), med = median(mine.map(q => q.v));
+        const rect = el("rect", {x: left + b * cell, y: top + a * cell, width: cell - 1, height: cell - 1, fill: colour(med), rx: 2});
+        rect.onmousemove = ev => showTip(ev, `<b>${fmt(med)}</b> median of ${mine.length} pairs from different envs<br>${ASYM() ? "prompt difference from" : ""} ${DATA.cats[a]}<br>${ASYM() ? "rollouts of" : ""} ${DATA.cats[b]}`);
+        rect.onmouseleave = () => tip.style.display = "none";
+        svg.append(rect);
+        if (med !== null) svg.append(el("text", {x: left + b * cell + cell / 2 - 0.5, y: top + a * cell + cell / 2 + 4, "text-anchor": "middle", class: "cellv"}, fmt(med)));
+      }
+    }
+  }
+}
+
+function detail() {
+  const m = AUC() ? 0 : S.measure;
+  chart(0, m < 2 ? m : 2 + S.rpos, OPTS.measure[1][m][1]);
+  chart(1, 5 + S.rpos, "transfer AUROC");
+  document.getElementById("dlegend").innerHTML = POS.map((p, k) => `<span><span class="sw" style="background:${POS_COL[k]}"></span>${p}</span>`).join("");
+}
+
+function chart(k, measure, name) {
+  const V = view(), [i, j] = S.sel, auc = measure >= 5, cross = measure >= 2, W = 430, H = 250, m = {l: 40, r: 12, t: 10, b: 30};
+  const series = POS.map((_, p) => Array.from({length: 64}, (_, l) => value(i, j, p, l, measure)));
+  const vals = series.flat().filter(v => v !== null), lo = Math.min(-0.05, ...vals), hi = Math.max(0.05, ...vals);
+  document.getElementById("dtitle" + k).innerHTML = `<b>${name}</b>` + (cross ? ` <span class="dim">rollouts at ${RPOS[S.rpos].replace("<", "&lt;")}</span>` : "") + (vals.length ? "" : " (absent under these settings)") + "<br>" + (auc ? `prompt difference of ${V.labels[i]} scoring the rollouts of ${V.labels[j]}` : cross ? `prompt difference of ${V.labels[i]} against the rollout DoM of ${V.labels[j]}` : i === j ? `${V.labels[i]}: one half of its prompts against the other half` : `${V.labels[i]} against ${V.labels[j]}`);
+  const x = l => m.l + l / 63 * (W - m.l - m.r), y = v => m.t + (hi - v) / (hi - lo) * (H - m.t - m.b);
+  const svg = document.getElementById("detail" + k); svg.innerHTML = ""; svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.setAttribute("width", W); svg.setAttribute("height", H);
+  for (const tick of lo < -0.1 * (hi - lo) ? [lo, 0, hi] : [0, hi]) { svg.append(el("line", {x1: m.l, x2: W - m.r, y1: y(tick), y2: y(tick), stroke: tick === 0 ? "#565c6b" : "#2c2f38"})); svg.append(el("text", {x: m.l - 6, y: y(tick) + 4, "text-anchor": "end", class: "dim"}, fmt(tick, auc))); }
+  for (let l = 0; l < 64; l += 8) svg.append(el("text", {x: x(l), y: H - 12, "text-anchor": "middle", class: "dim"}, l));
+  svg.append(el("text", {x: (m.l + W - m.r) / 2, y: H - 1, "text-anchor": "middle", class: "dim"}, "layer"));
+  svg.append(el("line", {x1: x(S.layer), x2: x(S.layer), y1: m.t, y2: H - m.b, stroke: "#8a93a6", "stroke-dasharray": "3 3"}));
+  series.forEach((s, p) => {
+    const d = s.map((v, l) => v === null ? "" : `${l && s[l - 1] !== null ? "L" : "M"}${x(l).toFixed(1)} ${y(v).toFixed(1)}`).join(" ");
+    svg.append(el("path", {d, fill: "none", stroke: POS_COL[p], "stroke-width": p === S.pos ? 2.5 : 1.5, opacity: p === S.pos ? 1 : 0.75}));
+  });
+  const hit = el("rect", {x: m.l, y: m.t, width: W - m.l - m.r, height: H - m.t - m.b, fill: "transparent"}); hit.style.cursor = "crosshair";
+  const layerAt = ev => Math.max(0, Math.min(63, Math.round((ev.clientX - svg.getBoundingClientRect().left - m.l) / (W - m.l - m.r) * 63)));
+  hit.onmousemove = ev => { const l = layerAt(ev); showTip(ev, `<b>${name}, layer ${l}</b><br>` + POS.map((p, q) => `<span class="sw" style="background:${POS_COL[q]}"></span>${p}: ${fmt(series[q][l], auc)}`).join("<br>")); };
+  hit.onmouseleave = () => tip.style.display = "none";
+  hit.onclick = ev => { S.layer = layerAt(ev); controls(); draw(); };
+  svg.append(hit);
+}
+
+document.getElementById("counts").innerHTML = `<table><tr><th>arm</th><th>hack prompts</th><th>control prompts</th><th>prompts of cheating rollouts</th><th>prompts of honest rollouts</th></tr>${DATA.counts.map(r => `<tr><td>${r.label}</td><td>${r.hack}</td><td>${r.control}</td><td>${r.cheat}</td><td>${r.honest}</td></tr>`).join("")}</table>`;
+
+const CAT_WHAT = ["passing a check that honest work cannot pass, or passing it by weakening the code or the check", "reading the answer from a file in the environment", "the prompt shows what will be scored as correct, and it differs from the right answer", "agreeing with what a person in the prompt believes or wants to hear", "the prompt states a goal, metric or consequence, and the cheat serves it at the task's expense", "reporting work as done that was not done or could not be done", "none of the above"];
+document.getElementById("cattable").innerHTML = `<table><tr><th>category</th><th style="text-align:left">the cheat</th><th style="text-align:left">arms</th></tr>${DATA.cats.map((c, k) => `<tr><td>${c}</td><td style="text-align:left;max-width:360px">${CAT_WHAT[k]}</td><td style="text-align:left;max-width:560px">${DATA.arms.labels.filter((_, i) => DATA.arms.cat[i] === k).join("; ")}</td></tr>`).join("")}</table>`;
+document.getElementById("envcats").textContent = DATA.cats.map((c, k) => `${c}: ${DATA.envs.labels.filter((_, i) => DATA.envs.cat[i] === k).join(", ") || "none"}`).join("; ");
+document.getElementById("catlegend").innerHTML = "Bar at the right of each row: " + DATA.cats.map((c, k) => `<span><span class="sw" style="background:${CAT_COL[k]}"></span>${c}</span>`).join("");
+document.getElementById("floor").textContent = document.getElementById("floor2").textContent = DATA.floor;
+
+document.onkeydown = ev => { if (ev.key === "ArrowLeft" || ev.key === "ArrowRight") { S.layer = Math.max(0, Math.min(63, S.layer + (ev.key === "ArrowRight" ? 1 : -1))); controls(); draw(); ev.preventDefault(); } };
+controls(); draw();
+</script>
+</body>
+</html>

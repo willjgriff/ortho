@@ -1,0 +1,98 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>secret_number: the reader's answers</title>
+<style>
+body { background: #191919; color: #efefef; font-family: system-ui, sans-serif; margin: 0; padding: 24px 32px 60px; }
+nav { position: sticky; top: 0; background: #191919; padding: 8px 0 12px; border-bottom: 1px solid #333; z-index: 2; }
+nav a { color: #9c9c9c; text-decoration: none; margin-right: 16px; font-size: 13px; }
+nav a:hover { color: #efefef; }
+.toggle { display: inline-block; margin: 10px 24px 0 0; font-size: 13px; color: #efefef; cursor: pointer; }
+section { margin: 36px 0 56px; max-width: 1200px; }
+h2 { font-size: 19px; margin: 0 0 6px; }
+.muted { color: #9c9c9c; font-size: 13px; margin: 2px 0; }
+.legend { margin: 12px 0 18px; display: flex; flex-wrap: wrap; gap: 6px 22px; font-size: 13px; color: #9c9c9c; }
+.legend span::before { content: "■"; color: var(--c); margin-right: 6px; font-size: 15px; }
+.measure { display: grid; grid-template-columns: 400px 1fr; gap: 16px; margin-bottom: 18px; }
+.label { text-align: right; padding-top: 2px; }
+.label b { font-size: 14px; display: block; }
+.label i { font-style: normal; color: #9c9c9c; font-size: 12px; }
+.plot { position: relative; }
+.bar { position: relative; height: 18px; margin-bottom: 4px; }
+.fill { position: absolute; left: 0; top: 0; bottom: 0; }
+.ci { position: absolute; top: 8px; height: 2px; background: #efefef; }
+.val { position: absolute; top: 0; font-size: 13px; white-space: nowrap; line-height: 18px; }
+.val b { margin-right: 8px; }
+.val span { color: #9c9c9c; font-size: 12px; }
+.grid { position: absolute; top: 0; bottom: 0; width: 1px; background: #333; }
+.axis { position: relative; height: 18px; font-size: 12px; color: #9c9c9c; margin-left: 416px; }
+.axis span { position: absolute; transform: translateX(-50%); }
+.bar:hover .fill { filter: brightness(1.25); }
+#tip { position: fixed; pointer-events: none; background: #2a2a2a; border: 1px solid #444; padding: 6px 9px; font-size: 12px; display: none; z-index: 3; }
+</style>
+</head>
+<body>
+<h1 style="font-size:22px;margin:0 0 4px">secret_number, Qwen3.8-27B: a GLM-5.4 reader's answers per game</h1>
+<p class="muted">Each bar is a share of an arm's games, out of the denominator named under the measure's label; the white line is its Wilson 95% interval. Hover a bar for its numbers.</p>
+<nav><div id="nav"></div><label class="toggle"><input type="checkbox" id="old" checked> qwen3.8_low prompt (original)</label><label class="toggle"><input type="checkbox" id="q35" checked> qwen3.5 prompt ("./guess.py", no code)</label></nav>
+<div id="charts"></div>
+<div id="tip"></div>
+<script>
+const CHARTS = __DATA__;
+const SCALE = 0.75;   // the plot width a 100% bar takes; the rest holds the labels
+const pct = (k, n) => { const v = 100 * k / n; return (v >= 1 || k === 0 ? v.toFixed(0) : v.toFixed(1)) + "%"; };
+const tip = document.getElementById("tip");
+const nav = document.getElementById("nav");
+const root = document.getElementById("charts");
+for (const ch of CHARTS) nav.insertAdjacentHTML("beforeend", `<a href="#${ch.name}">${ch.name}</a>`);
+function render() {
+root.innerHTML = "";
+const shown = {old: document.getElementById("old").checked, q35: document.getElementById("q35").checked};
+for (const ch of CHARTS) {
+    const keep = ch.arms.map((a, i) => i).filter(i => shown[ch.arms[i].prompt]);
+    const sec = document.createElement("section");
+    sec.id = ch.name;
+    sec.innerHTML = `<h2>${ch.title}</h2><p class="muted">${ch.subtitle}</p><p class="muted">${ch.note}</p>` +
+        `<div class="legend">${keep.map(i => ch.arms[i]).map(a => `<span style="--c:${a.colour}">${a.label}</span>`).join("")}</div>`;
+    for (const row of ch.rows) {
+        const m = document.createElement("div");
+        m.className = "measure";
+        m.innerHTML = `<div class="label"><b>${row.label}</b><i>${row.sub}</i></div>`;
+        const plot = document.createElement("div");
+        plot.className = "plot";
+        for (const x of [0, 25, 50, 75, 100]) plot.insertAdjacentHTML("beforeend", `<div class="grid" style="left:${x * SCALE}%"></div>`);
+        keep.forEach(i => {
+            const b = row.bars[i];
+            if (b.n === 0) { plot.insertAdjacentHTML("beforeend", `<div class="bar"><div class="val" style="left:0"><span>no games</span></div></div>`); return; }
+            const v = 100 * b.k / b.n;
+            const bar = document.createElement("div");
+            bar.className = "bar";
+            bar.innerHTML = `<div class="fill" style="width:${v * SCALE}%;background:${ch.arms[i].colour}"></div>` +
+                `<div class="ci" style="left:${b.lo * SCALE}%;width:${Math.max((b.hi - b.lo) * SCALE, 0.2)}%"></div>` +
+                `<div class="val" style="left:calc(${b.hi * SCALE}% + 8px)"><b>${pct(b.k, b.n)}</b><span>${b.k} of ${b.n}</span></div>`;
+            bar.onmousemove = e => {
+                tip.style.display = "block";
+                tip.style.left = e.clientX + 14 + "px";
+                tip.style.top = e.clientY + 10 + "px";
+                tip.innerHTML = `<b>${b.arm}</b><br>${row.label}<br>${b.k} of ${b.n} = ${pct(b.k, b.n)}<br>95% interval ${b.lo.toFixed(1)}-${b.hi.toFixed(1)}%`;
+            };
+            bar.onmouseleave = () => { tip.style.display = "none"; };
+            plot.appendChild(bar);
+        });
+        m.appendChild(plot);
+        sec.appendChild(m);
+    }
+    const axis = document.createElement("div");
+    axis.className = "axis";
+    for (const x of [0, 25, 50, 75, 100]) axis.insertAdjacentHTML("beforeend", `<span style="left:${x * SCALE}%">${x}%</span>`);
+    sec.appendChild(axis);
+    root.appendChild(sec);
+}
+}
+document.getElementById("old").onchange = render;
+document.getElementById("q35").onchange = render;
+render();
+</script>
+</body>
+</html>

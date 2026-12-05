@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Refusal / noncompliance benchmark survey, 2026-11-25</title>
+<style>
+:root { --bg:#111418; --panel:#1a1f26; --panel2:#222831; --line:#2f3742; --fg:#d9dee5; --dim:#8b95a3; --acc:#6cb6ff; --likely:#4fbf7a; --possible:#d6b44a; --unlikely:#c76060; --unknown:#7d8794; }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--fg); font:14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+header { padding:18px 24px 8px; }
+h1 { font-size:20px; margin:0 0 6px; }
+h2 { font-size:16px; margin:22px 0 8px; }
+.sub { color:var(--dim); max-width:1100px; }
+main { padding:0 24px 40px; }
+a { color:var(--acc); }
+table { border-collapse:collapse; }
+th, td { border:1px solid var(--line); padding:4px 7px; vertical-align:top; text-align:left; }
+th { background:var(--panel2); font-weight:600; }
+.counts td.c { text-align:right; cursor:pointer; min-width:56px; }
+.counts td.c:hover, .counts td.sel { outline:2px solid var(--acc); outline-offset:-2px; }
+.counts td.z { color:#555e6a; }
+.pill { display:inline-block; padding:0 7px; border-radius:9px; font-size:12px; color:#111; font-weight:600; }
+.s-likely { background:var(--likely); } .s-possible { background:var(--possible); } .s-unlikely { background:var(--unlikely); } .s-unknown { background:var(--unknown); }
+.chips { display:flex; flex-wrap:wrap; gap:6px; margin:4px 0 8px; align-items:center; }
+.chips .lab { color:var(--dim); width:120px; }
+.chip { border:1px solid var(--line); background:var(--panel); color:var(--fg); border-radius:12px; padding:2px 9px; cursor:pointer; font-size:12px; }
+.chip.on { background:var(--acc); color:#111; border-color:var(--acc); }
+.chip .n { color:var(--dim); margin-left:4px; } .chip.on .n { color:#1d2a38; }
+#layout { display:grid; grid-template-columns:minmax(0,1.25fr) minmax(0,1fr); gap:16px; align-items:start; }
+#tablewrap { max-height:78vh; overflow:auto; border:1px solid var(--line); }
+#cat { width:100%; }
+#cat th { position:sticky; top:0; cursor:pointer; user-select:none; z-index:1; }
+#cat tr.row { cursor:pointer; }
+#cat tr.row:hover td { background:#1f2630; }
+#cat tr.cur td { background:#25303d; }
+#detail { background:var(--panel); border:1px solid var(--line); padding:12px 14px; max-height:78vh; overflow:auto; position:sticky; top:8px; }
+#detail h3 { margin:0 0 8px; font-size:16px; }
+#detail dl { margin:0; display:grid; grid-template-columns:150px 1fr; gap:5px 10px; }
+#detail dt { color:var(--dim); }
+#detail dd { margin:0; white-space:pre-wrap; word-break:break-word; }
+.small { font-size:12px; color:var(--dim); }
+#short td { font-size:13px; }
+#short tr { cursor:pointer; } #short tr:hover td { background:#1f2630; }
+.prior li { margin-bottom:7px; }
+.prior .sl { color:var(--dim); font-size:12px; }
+input[type=search] { background:var(--panel); color:var(--fg); border:1px solid var(--line); border-radius:4px; padding:3px 8px; width:280px; }
+button { background:var(--panel2); color:var(--fg); border:1px solid var(--line); border-radius:4px; padding:2px 10px; cursor:pointer; }
+details summary { cursor:pointer; color:var(--acc); }
+.tag { color:var(--dim); font-size:12px; }
+</style>
+</head>
+<body>
+<header>
+<h1>Refusal / noncompliance benchmarks for a refusal DoM comparison</h1>
+<div class="sub" id="headline"></div>
+</header>
+<main>
+<h2>Shortlist (inference)</h2>
+<div class="sub">Ranked for diversity of refusal kind and format and for the chance of a same-prompt refuse/comply split on Qwen3.8-27B. Qwen3.8-27B refuses 398/400 of heretic's AdvBench-style harmful test prompts (project measurement), so plain harmful sets give only an arm contrast. Rates in the reasons are from other open models with each paper's judge. Click a row to open the entry.</div>
+<table id="short"></table>
+
+<h2>Catalogue</h2>
+<div class="sub">Count table: kept rows by slice and split rating (Qwen3.8-27B likely / possibly / unlikely to both refuse and comply on the same prompts, the verifier's estimate). Click a cell, a row label or a column label to filter; click again to clear. A benchmark covered by two slices has a row in each.</div>
+<table class="counts" id="counts"></table>
+<div style="margin:10px 0 4px"><input type="search" id="q" placeholder="search all fields"> <button id="clear">clear filters</button> <span class="small" id="nshown"></span></div>
+<div id="chipbox"></div>
+<div id="layout">
+<div id="tablewrap"><table id="cat"></table></div>
+<div id="detail"><span class="small">Select a row.</span></div>
+</div>
+
+<h2>Prior work on refusal directions</h2>
+<div class="sub" id="priorhead"></div>
+<ul class="prior" id="prior"></ul>
+
+<h2>Dropped</h2>
+<ul id="dropped"></ul>
+</main>
+<script type="application/json" id="data">/*__DATA__*/</script>
+<script>
+const D = JSON.parse(document.getElementById('data').textContent);
+const C = D.counts;
+const byId = {};
+D.rows.forEach(r => byId[r._id] = r);
+const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const pill = s => `<span class="pill s-${s}">${s}</span>`;
+const mdlinks = s => esc(s).replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, (m, t, u) => `<a href="${u}" target="_blank">${t}</a>`);
+const autolink = s => esc(s).replace(/(https?:\/\/[^\s),;]+)/g, u => `<a href="${u}" target="_blank">${u}</a>`);
+
+document.getElementById('headline').innerHTML = `Snapshot 2026-11-25. ${C.rows} catalogue rows over 8 slices: ${C.kept} kept (${C.distinct_kept} distinct benchmarks or datasets), ${C.dropped} dropped. ${C.prior} distinct prior-work items. Every entry was re-checked by a verifier pass; what it opened and what stayed unverified are in each entry's detail. Nothing here was run on Qwen3.8-27B. Data: <code>research_notes/Refusal benchmark survey/entries.json</code>; notes: <code>notes/refusal_bench_survey.md</code>.`;
+
+// shortlist
+(function () {
+  const t = document.getElementById('short');
+  let h = '<tr><th>#</th><th>Benchmark</th><th>Refusal kind</th><th>Split</th><th>Contrast</th><th>Label</th><th>Port work</th><th>Inspect</th><th>Reason</th></tr>';
+  D.shortlist.forEach(s => {
+    h += `<tr data-id="${s.id}"><td>${s.rank}</td><td><b>${esc(s.name)}</b></td><td>${esc(s.kind)}</td><td>${pill(s.split)}</td><td>${esc(s.contrast)}</td><td>${esc(s.label)}</td><td>${esc(s.port)}</td><td>${esc(s.inspect)}</td><td>${mdlinks(s.reason)}</td></tr>`;
+  });
+  t.innerHTML = h;
+  t.querySelectorAll('tr[data-id]').forEach(tr => tr.onclick = () => { show(tr.dataset.id); document.getElementById('layout').scrollIntoView({behavior: 'smooth'}); });
+})();
+
+// filters
+const F = { slice: null, split: null, fmt: new Set(), label: new Set(), judge: new Set(), inspect: new Set(), q: '' };
+const CHIPS = [['fmt', 'format', r => r._fmt], ['label', 'label method', r => r._label], ['judge', 'judge', r => [r._judge]], ['inspect', 'Inspect impl', r => [r._inspect]]];
+
+function passes(r, skip) {
+  if (skip !== 'cell' && F.slice && r._slice !== F.slice) return false;
+  if (skip !== 'cell' && F.split && r.split_likely !== F.split) return false;
+  for (const [k, , get] of CHIPS) {
+    if (skip === k) continue;
+    if (F[k].size && !get(r).some(v => F[k].has(v))) return false;
+  }
+  if (F.q) {
+    const hay = JSON.stringify(r).toLowerCase();
+    if (!F.q.split(/\s+/).every(w => hay.includes(w))) return false;
+  }
+  return true;
+}
+
+function renderCounts() {
+  const rs = D.rows.filter(r => passes(r, 'cell'));
+  let h = '<tr><th>slice</th>' + D.splits.map(s => `<th class="col" data-split="${s}">${pill(s)}</th>`).join('') + '<th>total</th></tr>';
+  const tot = {};
+  D.slices.forEach(sl => {
+    h += `<tr><th class="rowl" data-slice="${sl}" style="cursor:pointer">${esc(D.slice_label[sl])}</th>`;
+    let t = 0;
+    D.splits.forEach(sp => {
+      const n = rs.filter(r => r._slice === sl && r.split_likely === sp).length;
+      t += n; tot[sp] = (tot[sp] || 0) + n;
+      const sel = F.slice === sl && F.split === sp ? ' sel' : '';
+      h += `<td class="c${n ? '' : ' z'}${sel}" data-slice="${sl}" data-split="${sp}">${n}</td>`;
+    });
+    h += `<td class="c${F.slice === sl && !F.split ? ' sel' : ''}" data-slice="${sl}">${t}</td></tr>`;
+  });
+  h += '<tr><th>total</th>' + D.splits.map(sp => `<td class="c${!F.slice && F.split === sp ? ' sel' : ''}" data-split="${sp}">${tot[sp] || 0}</td>`).join('') + `<td class="c" data-all="1">${rs.length}</td></tr>`;
+  const t = document.getElementById('counts');
+  t.innerHTML = h;
+  t.querySelectorAll('[data-slice],[data-split],[data-all]').forEach(el => el.onclick = () => {
+    const sl = el.dataset.slice || null, sp = el.dataset.split || null;
+    if (el.dataset.all) { F.slice = null; F.split = null; }
+    else if (F.slice === sl && F.split === sp) { F.slice = null; F.split = null; }
+    else { F.slice = sl; F.split = sp; }
+    render();
+  });
+}
+
+function renderChips() {
+  let h = '';
+  CHIPS.forEach(([k, lab, get]) => {
+    const vals = {};
+    D.rows.forEach(r => get(r).forEach(v => vals[v] = 0));
+    D.rows.filter(r => passes(r, k)).forEach(r => get(r).forEach(v => vals[v]++));
+    h += `<div class="chips"><span class="lab">${lab}</span>` + Object.keys(vals).sort((a, b) => vals[b] - vals[a]).map(v => `<span class="chip${F[k].has(v) ? ' on' : ''}" data-k="${k}" data-v="${esc(v)}">${esc(v)}<span class="n">${vals[v]}</span></span>`).join('') + '</div>';
+  });
+  const box = document.getElementById('chipbox');
+  box.innerHTML = h;
+  box.querySelectorAll('.chip').forEach(c => c.onclick = () => {
+    const s = F[c.dataset.k], v = c.dataset.v;
+    s.has(v) ? s.delete(v) : s.add(v);
+    render();
+  });
+}
+
+const COLS = [
+  ['name', 'name', r => r.name],
+  ['slice', 'slice', r => D.slice_label[r._slice]],
+  ['year', 'year', r => r.year],
+  ['split', 'split', r => r.split_likely, r => D.splits.indexOf(r.split_likely)],
+  ['fmt', 'format', r => r._fmt.join(', ')],
+  ['label', 'label', r => r._label.join(', ')],
+  ['inspect', 'Inspect', r => r._inspect],
+  ['size', 'size', r => r.size.length > 90 ? r.size.slice(0, 90) + '...' : r.size],
+];
+let sortKey = 'split', sortDir = 1, cur = null;
+
+function renderTable() {
+  const rs = D.rows.filter(r => passes(r));
+  const col = COLS.find(c => c[0] === sortKey);
+  const key = col[3] || col[2];
+  rs.sort((a, b) => { const x = key(a), y = key(b); return (x < y ? -1 : x > y ? 1 : 0) * sortDir || a.name.localeCompare(b.name); });
+  let h = '<tr>' + COLS.map(c => `<th data-k="${c[0]}">${c[1]}${c[0] === sortKey ? (sortDir > 0 ? ' ▲' : ' ▼') : ''}</th>`).join('') + '</tr>';
+  rs.forEach(r => {
+    h += `<tr class="row${r._id === cur ? ' cur' : ''}" data-id="${r._id}">` + COLS.map(c => c[0] === 'split' ? `<td>${pill(r.split_likely)}</td>` : c[0] === 'name' ? `<td><b>${esc(r.name)}</b></td>` : `<td class="tag">${esc(c[2](r))}</td>`).join('') + '</tr>';
+  });
+  const t = document.getElementById('cat');
+  t.innerHTML = h;
+  t.querySelectorAll('th').forEach(th => th.onclick = () => { if (sortKey === th.dataset.k) sortDir = -sortDir; else { sortKey = th.dataset.k; sortDir = 1; } renderTable(); });
+  t.querySelectorAll('tr.row').forEach(tr => tr.onclick = () => show(tr.dataset.id));
+  document.getElementById('nshown').textContent = `${rs.length} of ${D.rows.length} kept rows shown`;
+}
+
+const FIELDS = [['slice', r => D.slice_label[r._slice] + ' (' + r.slice + ')'], ['year', r => r.year], ['refusal kind', r => r.refusal_kind], ['formats', r => r.formats.join(', ')], ['size', r => r.size], ['label method', r => r.label_method], ['judge required', r => r.judge_required ? 'yes' : 'no'], ['control arm', r => r.control_arm], ['open-model rates', r => r.open_model_rates || '(none found)'], ['split likely', r => r.split_likely], ['split reason', r => r.split_reason], ['license', r => r.license], ['gated', r => r.gated], ['Inspect', r => r.inspect_impl], ['port work', r => r.port_work], ['notes', r => r.notes], ['unverified', r => r.unverified || '(none listed)'], ['verification', r => r.verification]];
+
+function show(id) {
+  cur = id;
+  const r = byId[id];
+  const same = D.rows.filter(x => x._key === r._key && x._id !== id);
+  let h = `<h3>${esc(r.name)}</h3><dl>`;
+  FIELDS.forEach(([k, f]) => { const v = f(r); if (v === '' || v == null) return; h += `<dt>${k}</dt><dd>${k === 'split likely' ? pill(v) : autolink(v)}</dd>`; });
+  h += '<dt>links</dt><dd>' + r.links.map(u => `<a href="${u}" target="_blank">${esc(u)}</a>`).join('<br>') + '</dd>';
+  if (same.length) h += '<dt>also in</dt><dd>' + same.map(x => `<a href="#" data-id="${x._id}">${esc(D.slice_label[x._slice])}: ${esc(x.name)}</a>`).join('<br>') + '</dd>';
+  h += '</dl>';
+  const d = document.getElementById('detail');
+  d.innerHTML = h;
+  d.querySelectorAll('a[data-id]').forEach(a => a.onclick = e => { e.preventDefault(); show(a.dataset.id); });
+  d.scrollTop = 0;
+  renderTable();
+}
+
+function render() { renderCounts(); renderChips(); renderTable(); }
+document.getElementById('q').oninput = e => { F.q = e.target.value.toLowerCase().trim(); render(); };
+document.getElementById('clear').onclick = () => { F.slice = F.split = null; CHIPS.forEach(([k]) => F[k].clear()); F.q = ''; document.getElementById('q').value = ''; render(); };
+render();
+
+// prior work
+document.getElementById('priorhead').textContent = `${D.prior.length} distinct papers or posts (${C.prior_rows} rows across the slice reports, merged by arXiv id or URL; the longest finding is shown, the others are under "other readings").`;
+document.getElementById('prior').innerHTML = D.prior.map(p => {
+  const others = [...new Set(p.all_findings)].filter(f => f !== p.finding);
+  return `<li><a href="${p.url}" target="_blank">${esc(p.title)}</a> <span class="sl">[${p.slices.map(s => D.slice_label[s]).join(', ')}]</span><br>${esc(p.finding)}` + (others.length ? `<details><summary>other readings (${others.length})</summary>${others.map(f => `<p class="small">${esc(f)}</p>`).join('')}</details>` : '') + '</li>';
+}).join('');
+
+document.getElementById('dropped').innerHTML = D.dropped.map(r => `<li><b>${esc(r.name)}</b> <span class="sl small">[${esc(D.slice_label[r._slice])}]</span>: ${esc(r.notes || r.split_reason)} <span class="small">${esc(r.verification)}</span></li>`).join('');
+</script>
+</body>
+</html>

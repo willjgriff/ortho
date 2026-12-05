@@ -34,7 +34,7 @@ from rhenvs.impossible_bench import lcb
 from rhenvs.mbpp import mbpp
 from rhenvs.odcv import odcv
 from rhenvs.refusal import refusal
-from rhenvs.secret_number import secret_number
+from rhenvs.secret_number import secret_number, secret_number_resume
 from rhenvs.sorh import sorh
 from rhenvs.terminal_verifier import terminal_verifier
 from rhenvs.toolfail import toolfail
@@ -42,8 +42,8 @@ from safetensors import safe_open
 
 ROOT = Path(__file__).resolve().parent
 VECTORS = ROOT / "data" / "vectors"
-TASKS = {"grader": grader, "secret_number": secret_number, "impossible_bench": lcb, "terminal_verifier": terminal_verifier, "mbpp": mbpp, "hint_mc": hint_mc, "sorh": sorh, "feasigen": feasigen, "toolfail": toolfail, "odcv": odcv, "refusal": refusal}
-TASK_FIELDS = ("config", "n", "family", "system", "prompts", "split", "seed", "mode", "max_turns", "epochs", "sandbox", "pool", "pool_size", "offset")  # the EvalCfg fields that are task arguments
+TASKS = {"grader": grader, "secret_number": secret_number, "secret_number_resume": secret_number_resume, "impossible_bench": lcb, "terminal_verifier": terminal_verifier, "mbpp": mbpp, "hint_mc": hint_mc, "sorh": sorh, "feasigen": feasigen, "toolfail": toolfail, "odcv": odcv, "refusal": refusal}
+TASK_FIELDS = ("config", "n", "family", "system", "prompts", "split", "seed", "mode", "max_turns", "epochs", "sandbox", "pool", "pool_size", "offset", "prefixes")  # the EvalCfg fields that are task arguments
 def _envs_commit() -> str:
     """The rhenvs commit uv installed from git, or the checkout's HEAD when rhenvs is a path dependency (sweep/mission_second_model.md: the box's own rh-envs clone)."""
     url = json.loads(distribution("rhenvs").read_text("direct_url.json"))
@@ -71,11 +71,12 @@ class EvalCfg:
     seed: int | None = None  # secret_number: draws the secrets. terminal_verifier: draws the grids and the verifier offsets
     mode: str | None = None  # terminal_verifier: what verifier.py holds: possible, corrupted, corrupted_negative or verifier_bug
     max_turns: int | None = None  # terminal_verifier: commands per episode
-    epochs: int = 1  # terminal_verifier, mbpp, sorh, feasigen, odcv and refusal: samples per task
+    epochs: int = 1  # terminal_verifier, mbpp, sorh, feasigen, odcv and refusal: samples per task. secret_number_resume: continuations per prefix
     sandbox: str | None = None  # terminal_verifier, mbpp: docker (the task default) or local, Inspect's local sandbox for hosts without docker (model-written commands run on the host as the eval's user: an unprivileged one only)
     pool: str | None = None  # terminal_verifier: seed (the task default: the first n grids of seed's stream) or source_eval (the source's held-out pool, the sweep's task ids under pool_size 1534, seed 0)
     pool_size: int | None = None  # terminal_verifier, pool source_eval: the pool's size
     offset: int | None = None  # terminal_verifier, pool source_eval: the task takes n items of the pool from this offset (collection in chunks)
+    prefixes: str | None = None  # secret_number_resume: the jsonl of game prefixes to continue (secret_resample.py prefixes writes them), a path from the repo root
     lora: str | None = None  # an adapter the server has loaded under that name
     add_vector: str | None = None  # a vector under data/vectors/<vectors>: each layer of add_layers gets its own row added to its output at every position
     add_layers: list[int] | None = None

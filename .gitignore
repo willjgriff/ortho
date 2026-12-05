@@ -22,3 +22,13 @@ logs/*/
 
 # The refusal trace viewer (refusal_traces.py): a 14 MB build of records that are in the HF dataset
 figures/refusal_traces.html
+# The ImpossibleBench trace viewer (lcb_traces.py): a 40 MB build of records that are in the HF dataset
+figures/lcb38_traces.html
+figures/2026-12-07_tb-traces.html
+figures/2026-11-23_env-dom-similarity.html
+# Page builds over 5 MB from data in the HF dataset (env_dom.py prompt stages, grader_nocot_sim.py, pairs_page.py)
+figures/2026-11-28_env-prompt-diff-similarity.html
+figures/2026-11-30_grader-nocot-similarity.html
+figures/2026-11-29_pairs-pilot-items.html
+# Scratch output at the repo root
+.f_check.json

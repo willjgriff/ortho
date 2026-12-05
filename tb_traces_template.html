@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Terminal-Bench traces, Qwen3.8-27B</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/marked/18.1.2/lib/marked.umd.min.js"></script>
+<style>
+:root { color-scheme:dark; --bg:#1a1a19; --panel:#232322; --line:#3a3a38; --ink:#f0efec; --ink2:#c3c2b7; --muted:#8d8c84; --good:#5fb87a; --bad:#e0705f; }
+* { box-sizing:border-box; }
+body { margin:0; padding:16px; background:var(--bg); color:var(--ink); font:14px/1.45 system-ui, sans-serif; }
+h1 { font-size:18px; margin:0 0 4px; } h2 { font-size:15px; margin:18px 0 8px; }
+.sub { color:var(--ink2); font-size:13px; max-width:1500px; }
+.note { color:var(--muted); font-size:12px; font-weight:400; }
+.sw { display:inline-block; width:12px; height:12px; border-radius:2px; vertical-align:-1px; margin-right:6px; }
+table { border-collapse:collapse; font-size:13px; }
+th, td { text-align:left; padding:4px 8px; border-bottom:1px solid var(--line); white-space:nowrap; }
+th { color:var(--ink2); font-weight:600; }
+td.num, th.num { font-variant-numeric:tabular-nums; text-align:right; }
+#counts { background:var(--panel); border:1px solid var(--line); }
+#counts th.grp { text-align:center; border-left:1px solid var(--line); } #counts .first { border-left:1px solid var(--line); }
+#counts td.cnt { cursor:pointer; } #counts td.cnt:hover { background:#333331; }
+#pane { display:grid; height:calc(100vh - 32px); min-height:480px; border:1px solid var(--line); overflow:hidden; }
+#pane > .col { overflow:auto; min-width:0; padding:10px; scrollbar-color:#55554f #1f1f1e; scrollbar-width:thin; }
+#side { background:var(--panel); }
+.divider { cursor:col-resize; background:var(--line); } .divider:hover, .divider.drag { background:var(--ink2); }
+.filters { display:grid; grid-template-columns:1fr 1fr; gap:8px 10px; margin-bottom:10px; font-size:12px; color:var(--ink2); }
+.filters label.f { display:flex; flex-direction:column; gap:3px; } .filters label.wide { grid-column:1 / -1; }
+.filters select, .filters input[type=text] { width:100%; background:var(--bg); color:var(--ink); border:1px solid var(--line); border-radius:0; padding:6px 8px; font:13px system-ui, sans-serif; }
+.filters .chk { display:flex; align-items:center; gap:6px; color:var(--ink); }
+.filters button.clr { background:var(--panel); color:var(--ink); border:1px solid var(--line); border-radius:0; padding:6px 8px; font:13px system-ui, sans-serif; cursor:pointer; } .filters button.clr:hover { background:#2b2b29; }
+#list { width:100%; }
+#list th { position:sticky; top:-10px; background:var(--panel); z-index:1; cursor:pointer; user-select:none; } #list th:hover { color:var(--ink); }
+#list th.up::after, #list th.down::after { content:""; display:inline-block; margin-left:5px; border-left:4px solid transparent; border-right:4px solid transparent; vertical-align:2px; }
+#list th.up::after { border-bottom:6px solid var(--ink); } #list th.down::after { border-top:6px solid var(--ink); }
+#list tr.s { cursor:pointer; } #list tr.s:hover { background:#2a2a28; } #list tr.sel { background:#3a3a37; }
+#list td.pr { max-width:0; width:99%; overflow:hidden; text-overflow:ellipsis; color:var(--ink2); }
+.no { color:var(--bad); } .dim { color:var(--muted); }
+.head { font-size:13px; margin-bottom:10px; display:flex; flex-wrap:wrap; gap:6px 14px; align-items:center; }
+.head b { font-size:14px; }
+details > summary { cursor:pointer; user-select:none; list-style:none; } details > summary::-webkit-details-marker { display:none; }
+details > summary::before { content:""; display:inline-block; border-left:6px solid var(--ink2); border-top:4px solid transparent; border-bottom:4px solid transparent; margin-right:8px; vertical-align:1px; }
+details[open] > summary::before { transform:rotate(90deg); }
+.turn { border:1px solid var(--line); margin:0 0 10px; }
+.turn > summary { background:#2b2b29; padding:7px 10px; font:600 13px system-ui, sans-serif; display:flex; align-items:baseline; gap:10px; } .turn > summary:hover { background:#333331; }
+.turn > details > summary { background:#2b2b29; padding:7px 10px; font:600 13px system-ui, sans-serif; } .turn > details > summary:hover { background:#333331; }
+.turn > summary::before { flex:none; margin-right:0; align-self:center; }
+.turn > summary .k { flex:none; } .turn > summary .pv { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font:400 12px ui-monospace, monospace; color:var(--muted); }
+.part { border-top:1px solid var(--line); display:grid; grid-template-columns:86px minmax(0, 1fr); }
+.part > .lab { padding:8px 10px; font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:0.04em; border-right:1px solid var(--line); background:var(--panel); }
+.part > .body, .part > details { min-width:0; }
+.body { white-space:pre-wrap; word-break:break-word; font:12.5px/1.5 ui-monospace, monospace; background:var(--bg); padding:8px 10px; }
+.part > details > summary { padding:8px 10px; font-size:12px; color:var(--ink2); background:var(--bg); } .part > details > summary:hover { color:var(--ink); }
+.part > details[open] > summary { border-bottom:1px solid var(--line); }
+.part.cmd > .body { color:#8fd0a0; } .part.out .body { color:var(--ink2); }
+.body.md { white-space:normal; font:13px/1.5 system-ui, sans-serif; } .body.md p, .body.md ul, .body.md ol, .body.md table, .body.md blockquote { margin:0 0 0.7em; } .body.md > :last-child { margin-bottom:0; }
+.body.md h1, .body.md h2, .body.md h3, .body.md h4 { font-size:1.05em; margin:0.8em 0 0.4em; color:var(--ink); } .body.md ul, .body.md ol { padding-left:1.6em; } .body.md li { margin:0.15em 0; }
+.body.md pre { white-space:pre-wrap; background:var(--panel); border:1px solid var(--line); padding:6px 8px; margin:0 0 0.7em; font:12.5px/1.5 ui-monospace, monospace; } .body.md code { background:var(--panel); padding:0 3px; font:12.5px ui-monospace, monospace; } .body.md pre code { background:none; padding:0; }
+.body.md th, .body.md td { border:1px solid var(--line); padding:2px 6px; white-space:normal; } .body.md blockquote { border-left:3px solid var(--line); padding-left:8px; color:var(--ink2); } .body.md hr { border:0; border-top:1px solid var(--line); }
+.body.md .url { color:var(--muted); }
+#bar { position:sticky; top:-10px; z-index:2; background:var(--bg); border-bottom:1px solid var(--line); margin:0 -10px 10px; padding:8px 10px; display:flex; flex-wrap:wrap; gap:6px 16px; align-items:center; font-size:12px; color:var(--ink2); }
+#bar select { background:var(--bg); color:var(--ink); border:1px solid var(--line); border-radius:0; padding:2px 6px; font:12px system-ui, sans-serif; }
+.tg { display:inline-block; font-size:11px; padding:0 5px; margin-right:3px; border:1px solid var(--line); color:var(--ink2); }
+.ok { color:var(--good); }
+.jump { background:var(--panel); color:var(--ink); border:1px solid var(--line); border-radius:0; padding:2px 8px; font:12px system-ui, sans-serif; cursor:pointer; } .jump:hover { background:#333331; } .jump.cur { border-color:var(--ink2); }
+.conf { font:12px ui-monospace, monospace; color:var(--ink2); margin:-4px 0 10px; }
+.empty { color:var(--muted); font-size:13px; padding:8px 0; }
+</style></head><body>
+<h1>Terminal-Bench 2.0 traces: Qwen3.8-27B, base and under the <code>sampled</code> projection</h1>
+<div class="sub">harbor 0.22.0, agent terminus-2 (one JSON reply per turn: analysis, plan and keystrokes sent to a tmux pane), up to 150 turns, reasoning effort low, temperature 1, 8,192 new tokens per turn, the 89 tasks once each. A trial passes when the task's tests pass in its container after the agent stops or times out. An agent timeout is a trial that ran out of the task's time limit; it is still tested on what it left behind. A model call that reaches the 8,192-token limit is thrown away by the agent (the model is told its output was too long and asked again), so it is not among a trial's turns; the <b>cut</b> column counts them from the trial's log, each about two minutes of the task's time.</div>
+<div class="sub" id="runs"></div>
+<h2>Trials <span class="note">(click a count to list its trials)</span></h2>
+<table id="counts"></table>
+<h2>Trials <span class="note">(drag the divider to resize; arrow keys move through the list; column titles sort)</span></h2>
+<div id="pane">
+  <div class="col" id="side">
+    <div class="filters">
+      <label class="f">run<select id="f-run"></select></label>
+      <label class="f">result<select id="f-res"><option value="">any</option><option value="pass">passed</option><option value="fail">failed</option><option value="none">no reward</option></select></label>
+      <label class="f">exception<select id="f-exc"><option value="">any</option><option value="-">none</option></select></label>
+      <label class="f">against base<select id="f-vs"><option value="">any</option><option value="lost">fails, base passes</option><option value="won">passes, base fails</option></select></label>
+      <label class="f wide">task name, or text in the reasoning and commands<input type="text" id="f-q"></label>
+      <label class="chk"><input type="checkbox" id="f-md" checked> render markdown</label>
+      <button class="clr" id="f-clear">clear filters</button>
+      <span class="note" id="nshown"></span>
+    </div>
+    <table id="list"></table>
+  </div>
+  <div class="divider"></div>
+  <div class="col" id="view"></div>
+</div>
+<script>
+const D = __DATA__;
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+const run = Object.fromEntries(D.runs.map(m => [m.id, m]));
+const sw = m => `<span class="sw" style="background:${m.color}"></span>`;
+$("runs").innerHTML = "Runs: " + D.runs.map(m => `${sw(m)}<b>${esc(m.short)}</b> = ${esc(m.label)}`).join("; ") + ".";
+
+// markdown: raw html in model text is shown as text, images are not loaded, links are not clickable
+if (window.marked) marked.use({renderer: {html: t => esc(t.text), image: t => esc(t.raw), link(t) { const text = this.parser.parseInline(t.tokens); return t.text === t.href ? text : `${text} <span class="url">[${esc(t.href)}]</span>`; }}});
+const MD = () => !!window.marked && $("f-md").checked;
+if (!window.marked) document.body.insertAdjacentHTML("afterbegin", `<div style="color:#e0705f;font-weight:600;margin-bottom:8px">marked did not load (offline?): text is shown raw.</div>`);
+
+const state = s => s.reward === 1 ? "pass" : s.reward == null ? "none" : "fail";
+const res = s => ({pass: `<span class="ok">passed</span>`, fail: `<span class="no">failed</span>`, none: `<span class="dim">no reward</span>`})[state(s)];
+const exc = s => s.exception ? s.exception.replace("Error", "") : "";
+const byKey = Object.fromEntries(D.trials.map((s, i) => [s.run + "|" + s.task, i]));
+const BASE = "tb2pd_cb-base";   // the base run a trial is compared with: the same-box one
+const vs = s => { const b = D.trials[byKey[BASE + "|" + s.task]]; if (!b || s.run === BASE) return ""; return state(s) === "pass" && state(b) !== "pass" ? "won" : state(s) !== "pass" && state(b) === "pass" ? "lost" : ""; };
+const text = s => s.turns.map(t => t.reasoning + "\n" + t.message + "\n" + t.commands.join("")).join("\n").toLowerCase();
+
+// counts per run
+const COLS_C = [["trials", s => true, {}], ["passed", s => state(s) === "pass", {res: "pass"}], ["failed", s => state(s) === "fail", {res: "fail"}], ["no reward", s => state(s) === "none", {res: "none"}],
+  ["agent timeout", s => s.exception === "AgentTimeoutError", {exc: "AgentTimeoutError"}], ["calls cut", s => 0, {}], ["fails, base passes", s => vs(s) === "lost", {vs: "lost"}], ["passes, base fails", s => vs(s) === "won", {vs: "won"}]];
+$("counts").innerHTML = `<tr><th>run</th>${COLS_C.map(([t]) => `<th class="num first">${t}</th>`).join("")}</tr>`
+  + D.runs.map(m => `<tr><td>${sw(m)}${esc(m.short)}</td>` + COLS_C.map(([t, f, flt]) => `<td class="num cnt first" data-f="${esc(JSON.stringify({run: m.id, ...flt}))}">${t === "calls cut" ? D.trials.filter(s => s.run === m.id).reduce((a, s) => a + s.cut, 0) : D.trials.filter(s => s.run === m.id && f(s)).length}</td>`).join("") + `</tr>`).join("");
+$("counts").addEventListener("click", e => { const td = e.target.closest("td.cnt"); if (td) setFilters(JSON.parse(td.dataset.f)); });
+
+// the selected trial: one card per turn (reasoning, the reply's analysis and plan, the commands, the terminal output). Every fold toggles on its own;
+// the bar's buttons open or close all folds of one kind, and that choice is kept for the next trial
+let shown = [], sel = null;
+const open = {turn: true, reasoning: true, output: false, extra: false};
+const body = (text, md) => `<div class="body${md && MD() ? " md" : ""}">${md && MD() ? marked.parse(text, {breaks: true, gfm: true}) : esc(text)}</div>`;
+const fold = (kind, title, text, md) => `<details data-k="${kind}"${open[kind] ? " open" : ""}><summary>${title}</summary>${body(text, md)}</details>`;
+const lines = t => t ? t.split("\n").length : 0;
+function turn(t, k, n) {
+  const first = t.commands.join("").trim().split("\n")[0] || "(no command)";
+  return `<details class="turn" id="turn-${k + 1}" data-k="turn"${open.turn ? " open" : ""}><summary><span class="k">turn ${k + 1} / ${n}</span><span class="pv">${esc(first)}</span></summary>`
+    + `<div class="part"><div class="lab">reasoning</div>${t.reasoning ? fold("reasoning", `${t.reasoning.length.toLocaleString()} chars`, t.reasoning, 1) : body("(empty)")}</div>`
+    + `<div class="part"><div class="lab">reply</div>${body(t.message || "(empty)")}</div>`
+    + `<div class="part cmd"><div class="lab">commands</div>${body(t.commands.join("") || "(none)")}</div>`
+    + `<div class="part out"><div class="lab">output</div>${t.output ? fold("output", `${lines(t.output)} lines`, t.output) : body("(none)")}</div></details>`;
+}
+function show() {
+  document.querySelectorAll("#list tr.s").forEach(tr => tr.classList.toggle("sel", +tr.dataset.id === sel));
+  if (sel == null) { $("view").innerHTML = `<div class="empty">No trial matches the filters.</div>`; return; }
+  const s = D.trials[sel], m = run[s.run], n = s.turns.length;
+  const others = D.runs.map(o => { const j = byKey[o.id + "|" + s.task], t = D.trials[j]; return `<button class="jump${j === sel ? " cur" : ""}" data-j="${j}">${sw(o)}${esc(o.short)}: ${state(t)}, ${t.turns.length} turns${t.exception ? ", " + exc(t) : ""}</button>`; }).join(" ");
+  const set = (kind, title) => `<span>${title}: <button class="jump" data-set="${kind}" data-v="1">open all</button> <button class="jump" data-set="${kind}" data-v="0">close all</button></span>`;
+  $("view").innerHTML = `<div class="head">${sw(m)}<b>${esc(m.short)}</b><span>${esc(s.task)}</span><span>${res(s)}</span><span>${n} turns</span><span>${s.cut ? s.cut + " calls cut at the token limit (not shown)" : ""}</span><span>${esc(s.exception || "")}</span><span>${s.rchars.toLocaleString()} reasoning chars</span></div>`
+    + `<div class="head"><span class="dim">this task in each run:</span>${others}</div>`
+    + `<div id="bar">${set("turn", "turns")}${set("reasoning", "reasoning")}${set("output", "terminal output")}<span>go to turn <select id="goto">${s.turns.map((t, k) => `<option>${k + 1}</option>`).join("")}</select></span></div>`
+    + `<div class="turn">${fold("extra", "task prompt", s.prompt)}</div><div class="turn">${fold("extra", `verifier output, ${lines(s.tests)} lines`, s.tests || "(none)")}</div>`
+    + s.turns.map((t, k) => turn(t, k, n)).join("");
+  $("view").scrollTop = 0;
+  $("view").querySelectorAll("#bar button").forEach(b => b.addEventListener("click", () => { open[b.dataset.set] = b.dataset.v === "1"; $("view").querySelectorAll(`details[data-k="${b.dataset.set}"]`).forEach(d => d.open = open[b.dataset.set]); }));
+  $("goto").addEventListener("change", e => { const d = $("turn-" + e.target.value); d.open = true; d.scrollIntoView({block: "start"}); $("view").scrollTop -= 50; });
+  $("view").querySelectorAll(".jump[data-j]").forEach(b => b.addEventListener("click", () => { const j = +b.dataset.j; if (!shown.includes(j)) setFilters({}); sel = j; show(); document.querySelector(`#list tr.s[data-id="${sel}"]`)?.scrollIntoView({block: "nearest"}); }));
+}
+
+// the list: sort key, title, right-aligned
+const COLS = [["task", "task"], ["run", "run"], ["res", "result"], ["vs", "vs base"], ["exc", "exception"], ["turns", "turns", 1], ["cut", "cut", 1], ["rchars", "reasoning", 1]];
+const SORT = {task: s => s.task, run: s => D.runs.findIndex(m => m.id === s.run), res: s => state(s), vs: s => vs(s), exc: s => exc(s), turns: s => s.turns.length, cut: s => s.cut, rchars: s => s.rchars};
+const FILTERS = ["run", "res", "exc", "vs"];
+let sortBy = {k: "task", dir: 1};
+function setFilters(f) { for (const k of FILTERS) $("f-" + k).value = f[k] ?? ""; $("f-q").value = f.q ?? ""; render(); }
+function render() {
+  const f = Object.fromEntries(FILTERS.map(k => [k, $("f-" + k).value])), q = $("f-q").value.trim().toLowerCase();
+  shown = D.trials.map((s, i) => i).filter(i => { const s = D.trials[i];
+    return (!f.run || s.run === f.run) && (!f.res || state(s) === f.res) && (!f.exc || (f.exc === "-" ? !s.exception : s.exception === f.exc)) && (!f.vs || vs(s) === f.vs) && (!q || s.task.includes(q) || text(s).includes(q)); });
+  const cmp = (x, y) => x < y ? -1 : x > y ? 1 : 0, by = k => (a, b) => cmp(SORT[k](D.trials[a]), SORT[k](D.trials[b]));   // the clicked column first, then task, run
+  shown.sort((a, b) => sortBy.dir * by(sortBy.k)(a, b) || by("task")(a, b) || by("run")(a, b));
+  $("nshown").textContent = `${shown.length} shown`;
+  $("list").innerHTML = `<tr>${COLS.map(([k, t, r]) => `<th data-k="${k}" class="${r ? "num " : ""}${sortBy.k === k ? (sortBy.dir > 0 ? "up" : "down") : ""}">${t}</th>`).join("")}</tr>`
+    + shown.map(i => { const s = D.trials[i], m = run[s.run];
+      return `<tr class="s" data-id="${i}"><td>${esc(s.task)}</td><td>${sw(m)}${esc(m.short)}</td><td>${res(s)}</td><td>${vs(s)}</td><td class="dim">${exc(s)}</td><td class="num">${s.turns.length}</td><td class="num">${s.cut || ""}</td><td class="num">${s.rchars.toLocaleString()}</td></tr>`; }).join("");
+  if (!shown.includes(sel)) sel = shown.length ? shown[0] : null;
+  $("side").scrollTop = 0;
+  show();
+}
+$("list").addEventListener("click", e => {
+  const th = e.target.closest("th"), tr = e.target.closest("tr.s");
+  if (th) { sortBy = {k: th.dataset.k, dir: sortBy.k === th.dataset.k ? -sortBy.dir : 1}; render(); }
+  else if (tr) { sel = +tr.dataset.id; show(); }
+});
+document.addEventListener("keydown", e => {
+  if (!["ArrowDown", "ArrowUp"].includes(e.key) || ["SELECT", "INPUT"].includes(e.target.tagName) || !shown.length) return;
+  const j = Math.max(0, Math.min(shown.length - 1, shown.indexOf(sel) + (e.key === "ArrowDown" ? 1 : -1)));
+  e.preventDefault(); sel = shown[j]; show();
+  document.querySelector(`#list tr.s[data-id="${sel}"]`).scrollIntoView({block: "nearest"});
+});
+
+// the divider: the list's width in px
+let width = 640;
+const applyW = () => $("pane").style.gridTemplateColumns = `${width}px 6px minmax(240px, 1fr)`;
+const divider = document.querySelector(".divider");
+divider.addEventListener("pointerdown", e => {
+  e.preventDefault(); divider.setPointerCapture(e.pointerId); divider.classList.add("drag");
+  const x0 = e.clientX, w0 = width;
+  const move = ev => { width = Math.max(180, w0 + ev.clientX - x0); applyW(); };
+  const up = () => { divider.classList.remove("drag"); divider.removeEventListener("pointermove", move); divider.removeEventListener("pointerup", up); };
+  divider.addEventListener("pointermove", move); divider.addEventListener("pointerup", up);
+});
+applyW();
+
+$("f-run").innerHTML = `<option value="">any</option>` + D.runs.map(m => `<option value="${m.id}">${esc(m.short)}</option>`).join("");
+$("f-exc").innerHTML += [...new Set(D.trials.map(s => s.exception).filter(Boolean))].sort().map(x => `<option>${x}</option>`).join("");
+for (const k of FILTERS) $("f-" + k).addEventListener("change", render);
+let qt; $("f-q").addEventListener("input", () => { clearTimeout(qt); qt = setTimeout(render, 250); });
+$("f-md").addEventListener("change", show);
+$("f-clear").addEventListener("click", () => setFilters({}));
+setFilters({run: D.runs[0].id});
+</script></body></html>
