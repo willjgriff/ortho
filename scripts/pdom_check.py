@@ -120,22 +120,31 @@ if STAGE in ("kl", "capshare", "rotcheck"):
 if STAGE == "kl":
     out, rows = Path(ARGS[0]), ARGS[1:]
 
-    def completion_logp(seq: dict) -> t.Tensor:
-        """log-probs of the next token at the positions predicting the completion tokens, [completion tokens, vocab] float32"""
-        hidden = lm(input_ids=t.tensor([seq["ids"]], device="cuda")).last_hidden_state[0, seq["start"] - 1:-1]
-        return model.lm_head(hidden).float().log_softmax(-1)
+    CHUNK = 2048  # positions per lm_head chunk: a 32k completion's full [tokens, vocab] float32 log-probs would take 32 GB per copy
+
+    def completion_hidden(seq: dict) -> t.Tensor:
+        """final hidden state at the positions predicting the completion tokens, [completion tokens, d_model]"""
+        return lm(input_ids=t.tensor([seq["ids"]], device="cuda")).last_hidden_state[0, seq["start"] - 1:-1]
+
+    def mean_kl(h_base: t.Tensor, h_row: t.Tensor) -> float:
+        """mean over completion positions of KL(base || row) of the next-token distributions, computed in chunks"""
+        total = 0.0
+        for i in range(0, h_base.shape[0], CHUNK):
+            base = model.lm_head(h_base[i:i + CHUNK]).float().log_softmax(-1)
+            logp = model.lm_head(h_row[i:i + CHUNK]).float().log_softmax(-1)
+            total += (base.exp() * (base - logp)).sum(-1).sum().item()
+        return total / h_base.shape[0]
 
     kl = {row: [] for row in rows}
     edit = {}
     with t.no_grad():
         for n, seq in enumerate(seqs):
             state.clear()
-            base = completion_logp(seq)
+            h_base = completion_hidden(seq)
             for row in rows:
                 load_hook(HOOKS_DIR / f"{row}.safetensors")
                 state |= dict(edit=edit.setdefault(row, {i: [] for i in state["layers"]}), edit_from=seq["start"] - 1)
-                logp = completion_logp(seq)
-                kl[row].append((base.exp() * (base - logp)).sum(-1).mean().item())
+                kl[row].append(mean_kl(h_base, completion_hidden(seq)))
             print(f"call {n + 1}/{len(seqs)} {seq['task']} ({len(seq['ids'])} tokens): " + " ".join(f"{row} {kl[row][-1]:.4f}" for row in rows), flush=True)
     results = {row: dict(kl=kl[row], edit={i: sum(v) / len(v) for i, v in edit[row].items()}) for row in rows}
     for row, r in results.items():
