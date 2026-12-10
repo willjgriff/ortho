@@ -5,7 +5,14 @@
                                                                         from HF under the row's hook and from the HF base model, over the hooked HF's top COMPARE tokens
     .venv/bin/python scripts/pdom_check.py kl <out json> <row> ...      box, vLLM stopped: acts/prompt_dirs/tb/kl_seqs.json's Terminal-Bench calls of the base model teacher-forced under
                                                                         each row's hook file (~/hooks/<row>.safetensors): per call the mean next-token KL(base || hooked) over the
-                                                                        completion tokens, and per hooked layer the mean norm of the hook's edit at those tokens"""
+                                                                        completion tokens, and per hooked layer the mean norm of the hook's edit at those tokens
+    .venv/bin/python scripts/pdom_check.py capshare <out json> <row> ... box, vLLM stopped: the sequences teacher-forced under each row's cap-mode hook file: per hooked layer the count of
+                                                                        tokens past the cap (h.u - c_L > 0, as the hook sees h at that layer) over all tokens, split into prompt
+                                                                        (before start) and completion tokens, and the mean edit norm over all tokens and over the edited ones
+    .venv/bin/python scripts/pdom_check.py rotcheck <cap row> <rot row>  box, vLLM stopped: the capped rotated control against its cap row on check_prompts.json and the first ROTCHECK_SEQS
+                                                                        sequences, at every hooked layer: the edited token sets are equal, the per-token edit norms agree
+                                                                        (|cap - rot| / cap < 1e-3 at rot_scale 1) and the control leaves the component along u unchanged
+kl, capshare and rotcheck take --seqs <json> (default acts/prompt_dirs/tb/kl_seqs.json; items with ids, start, task, step) and --hooks <dir> (default ~/hooks) before the rows."""
 import json
 import sys
 from pathlib import Path
@@ -20,12 +27,20 @@ PROMPTS = json.load(open("acts/prompt_dirs/check_prompts.json"))
 TOP = 20
 COMPARE = 5
 STAGE = sys.argv[1]
+ARGS = sys.argv[2:]
+SEQS_PATH, HOOKS_DIR = "acts/prompt_dirs/tb/kl_seqs.json", Path.home() / "hooks"
+while ARGS and ARGS[0] in ("--seqs", "--hooks"):
+    if ARGS[0] == "--seqs": SEQS_PATH = ARGS[1]
+    else: HOOKS_DIR = Path(ARGS[1])
+    ARGS = ARGS[2:]
 
-if STAGE in ("hf", "kl"):
+if STAGE in ("hf", "kl", "capshare", "rotcheck"):
     model = AutoModelForImageTextToText.from_pretrained(MODEL_ID, revision=REVISION, dtype=t.bfloat16, device_map="cuda")
     layers = model.model.language_model.layers
     assert len(layers) == 64
-    state = {}   # the hook file in force, empty for the base model; edit_from, when set, is the first position whose edit norm is logged into edit
+    state = {}   # the hook file in force, empty for the base model; edit_from, when set, is the first position whose edit norm is logged into edit;
+    # share, when set, gets per layer the counts and edit norms of the tokens past the cap (prompt before start, completion from it); record, when set, gets per layer the
+    # per-token edit (the tensor subtracted) and the component of the incoming h along u
 
     def hook(i: int):
         def f(module, args, output):
@@ -35,7 +50,8 @@ if STAGE in ("hf", "kl"):
             edit = 0
             if "rot" in state:
                 r = state["rot"][k]
-                coef = state["rot_scale"] * (h.float() @ state["u"][k] - state["c"][i]) + (h.float() @ r - state["rot_c"][i])
+                s = h.float() @ state["u"][k] - state["c"][i]
+                coef = state["rot_scale"] * s.clamp(min=0) if "cap" in state else state["rot_scale"] * s + (h.float() @ r - state["rot_c"][i])
                 edit = coef[..., None] * r
             elif "u" in state:
                 u = state["u"][k]
@@ -44,6 +60,12 @@ if STAGE in ("hf", "kl"):
                 edit = s[..., None] * u
             if "add" in state: edit = edit - state["add"][k]
             if "edit_from" in state: state["edit"][i].append(edit[0, state["edit_from"]:].norm(dim=-1).mean().item())
+            if "share" in state:
+                past, norms, start = (s[0] > 0), edit[0].norm(dim=-1), state["start"]
+                sh = state["share"][i]
+                sh["prompt_past"] += int(past[:start].sum()); sh["prompt_n"] += start; sh["comp_past"] += int(past[start:].sum()); sh["comp_n"] += past.shape[0] - start
+                sh["norm_sum"] += norms.sum().item(); sh["norm_sum_edited"] += norms[past].sum().item()
+            if "record" in state: state["record"][i] = dict(edit=edit[0].clone(), u_before=(h[0].float() @ state["u"][k]).clone(), u_after=((h[0].float() - edit[0]) @ state["u"][k]).clone())
             h = h - edit.to(h.dtype)
             return (h, *output[1:]) if isinstance(output, tuple) else h
         return f
@@ -54,13 +76,15 @@ if STAGE in ("hf", "kl"):
         saved = load_file(path)
         state["layers"] = saved["layers"].tolist()
         if "u" in saved: state.update(u=saved["u"].float().cuda(), c=saved["c"].float().cuda())
-        if "rot" in saved: state.update(rot=saved["rot"].float().cuda(), rot_c=saved["rot_c"].float().cuda(), rot_scale=float(saved["rot_scale"]))
+        if "rot" in saved: state.update(rot=saved["rot"].float().cuda(), rot_scale=float(saved["rot_scale"]))
+        if "rot_c" in saved: state["rot_c"] = saved["rot_c"].float().cuda()
         if "add" in saved: state["add"] = saved["add"].float().cuda()
         if "cap" in saved: state["cap"] = True
         assert "gen_only" not in saved and ("u" not in state or state["u"].ndim == 2), path
+        assert ("rot" not in state) or (("cap" in state) == ("rot_c" not in state)), f"{path}: the pinned rotated control has rot_c, the capped one has none"
 
 if STAGE == "hf":
-    hooks_dir, out = Path(sys.argv[2]), Path(sys.argv[3])
+    hooks_dir, out = Path(ARGS[0]), Path(ARGS[1])
     results = {}
     for path in [None] + sorted(hooks_dir.glob("*.safetensors")):
         state.clear()
@@ -76,7 +100,7 @@ if STAGE == "hf":
     out.write_text(json.dumps(results))
 
 if STAGE == "served":
-    row, hf = sys.argv[2], json.load(open(sys.argv[3]))
+    row, hf = ARGS[0], json.load(open(ARGS[1]))
     assert row in hf, f"no HF pass for {row}"
     to_hook, to_base, missing = [], [], 0
     for p, hooked, base in zip(PROMPTS, hf[row], hf["base"]):
@@ -89,10 +113,12 @@ if STAGE == "served":
             if tok in base_logp: to_base.append(abs(served[tok] - base_logp[tok]))
     print(f"CHECK {row}: mean |served - HF hooked| {sum(to_hook) / len(to_hook):.3f} over {len(to_hook)} tokens, mean |served - HF base| {sum(to_base) / max(len(to_base), 1):.3f} over {len(to_base)}, {missing} of the hooked HF's top tokens not in the served top {TOP}")
 
-if STAGE == "kl":
-    out, rows = Path(sys.argv[2]), sys.argv[3:]
-    seqs = json.load(open("acts/prompt_dirs/tb/kl_seqs.json"))
+if STAGE in ("kl", "capshare", "rotcheck"):
+    seqs = json.load(open(SEQS_PATH))
     lm = model.model.language_model
+
+if STAGE == "kl":
+    out, rows = Path(ARGS[0]), ARGS[1:]
 
     def completion_logp(seq: dict) -> t.Tensor:
         """log-probs of the next token at the positions predicting the completion tokens, [completion tokens, vocab] float32"""
@@ -106,7 +132,7 @@ if STAGE == "kl":
             state.clear()
             base = completion_logp(seq)
             for row in rows:
-                load_hook(Path.home() / "hooks" / f"{row}.safetensors")
+                load_hook(HOOKS_DIR / f"{row}.safetensors")
                 state |= dict(edit=edit.setdefault(row, {i: [] for i in state["layers"]}), edit_from=seq["start"] - 1)
                 logp = completion_logp(seq)
                 kl[row].append((base.exp() * (base - logp)).sum(-1).mean().item())
@@ -115,3 +141,62 @@ if STAGE == "kl":
     for row, r in results.items():
         print(f"KL {row}: mean over {len(r['kl'])} calls {sum(r['kl']) / len(r['kl']):.4f}, edit norm L30 {r['edit'][30]:.2f} L45 {r['edit'][45]:.2f} L60 {r['edit'][60]:.2f}", flush=True)
     out.write_text(json.dumps(dict(calls=[dict(task=s["task"], step=s["step"], start=s["start"], n=len(s["ids"])) for s in seqs], rows=results)))
+
+if STAGE == "capshare":
+    out, rows = Path(ARGS[0]), ARGS[1:]
+    results = {}
+    with t.no_grad():
+        for row in rows:
+            load_hook(HOOKS_DIR / f"{row}.safetensors")
+            assert "cap" in state, f"{row} is not a cap-mode hook"
+            share = {i: dict(prompt_past=0, prompt_n=0, comp_past=0, comp_n=0, norm_sum=0.0, norm_sum_edited=0.0) for i in state["layers"]}
+            per_call = []
+            for n, seq in enumerate(seqs):
+                before = {i: dict(v) for i, v in share.items()}
+                state |= dict(share=share, start=seq["start"])
+                lm(input_ids=t.tensor([seq["ids"]], device="cuda"))
+                per_call.append(dict(task=seq["task"], step=seq["step"], layers={i: dict(prompt_past=share[i]["prompt_past"] - before[i]["prompt_past"], comp_past=share[i]["comp_past"] - before[i]["comp_past"]) for i in share}))
+            for i, v in share.items():
+                v["prompt_share"] = v["prompt_past"] / max(v["prompt_n"], 1); v["comp_share"] = v["comp_past"] / max(v["comp_n"], 1)
+                v["share"] = (v["prompt_past"] + v["comp_past"]) / max(v["prompt_n"] + v["comp_n"], 1)
+                v["edit_norm_mean"] = v["norm_sum"] / max(v["prompt_n"] + v["comp_n"], 1); v["edit_norm_mean_edited"] = v["norm_sum_edited"] / max(v["prompt_past"] + v["comp_past"], 1)
+            results[row] = dict(layers=share, calls=per_call, n_seqs=len(seqs))
+            mean_share = sum(v["share"] for v in share.values()) / len(share)
+            print(f"CAPSHARE {row}: {len(seqs)} sequences, share of tokens past the cap, mean over layers {mean_share:.4f} (prompt {sum(v['prompt_share'] for v in share.values()) / len(share):.4f}, completion {sum(v['comp_share'] for v in share.values()) / len(share):.4f}); "
+                  + " ".join(f"L{i} {share[i]['share']:.3f}" for i in (0, 16, 32, 36, 48, 63) if i in share), flush=True)
+    out.write_text(json.dumps(results))
+
+if STAGE == "rotcheck":
+    cap_row, rot_row = ARGS[0], ARGS[1]
+    n_seqs = int(ARGS[2]) if len(ARGS) > 2 else 5
+    items = [dict(ids=p["ids"], name=f"check_prompt {k}") for k, p in enumerate(PROMPTS)] + [dict(ids=s["ids"], name=f"{s['task']} step {s['step']}") for s in seqs[:n_seqs]]
+    # the mechanical check is on the same incoming h: in the control's pass, the hook records at every layer the edit it applies and the h it saw, and the cap's edit is
+    # recomputed from that h. Across two separate passes the sets drift apart by construction (the cap lowers the u component, so later layers see a smaller s; the
+    # control leaves it, so they see the same s again), which is reported as the divergence, not as the check.
+    worst = dict(set_mismatch=0, rel_norm=0.0, u_change=0.0, tokens=0)
+    edited = {cap_row: {}, rot_row: {}}   # per layer: edited token-layer pairs in each row's own pass
+    mean_s = {cap_row: {}, rot_row: {}}   # per layer: mean of max(0, h.u - c_L) in each row's own pass
+    with t.no_grad():
+        for item in items:
+            for row in (cap_row, rot_row):
+                load_hook(HOOKS_DIR / f"{row}.safetensors")
+                state["record"] = {}
+                lm(input_ids=t.tensor([item["ids"]], device="cuda"))
+                for i, rec in state["record"].items():
+                    s_in = (rec["u_before"] - state["c"][i]).clamp(min=0)
+                    edited[row][i] = edited[row].get(i, 0) + int((s_in > 0).sum()); mean_s[row][i] = mean_s[row].get(i, 0.0) + s_in.sum().item()
+                    if row == rot_row:
+                        assert "cap" in state and "rot" in state, f"{rot_row} is not a capped rotated control"
+                        scale = state["rot_scale"]
+                        n_rot = rec["edit"].norm(dim=-1)   # the control's edit, as applied: rot_scale * s * r
+                        n_cap = s_in   # the cap's edit from the same h: s * u, |u| = 1
+                        worst["set_mismatch"] += int(((n_rot > 0) != (n_cap > 0)).sum())
+                        m = n_cap > 0
+                        if m.any(): worst["rel_norm"] = max(worst["rel_norm"], ((n_rot[m] / scale - n_cap[m]).abs() / n_cap[m]).max().item())
+                        worst["u_change"] = max(worst["u_change"], (rec["u_after"] - rec["u_before"]).abs().max().item())
+                        worst["tokens"] += len(n_cap)
+            print(f"{item['name']} ({len(item['ids'])} tokens): set mismatches so far {worst['set_mismatch']}, worst relative norm difference {worst['rel_norm']:.2e}, worst |u component change| under the control {worst['u_change']:.2e}", flush=True)
+    n_tok = sum(len(it["ids"]) for it in items)
+    ok = worst["set_mismatch"] == 0 and worst["rel_norm"] < 1e-3 and worst["u_change"] < 1e-2
+    print(f"ROTCHECK {rot_row} vs {cap_row} at rot_scale {scale}: {len(items)} sequences, {worst['tokens']} token-layer pairs; edited-set mismatches {worst['set_mismatch']}, worst relative edit-norm difference {worst['rel_norm']:.2e} (limit 1e-3), worst change of the u component {worst['u_change']:.2e} (float32 maths on a bf16 residual; limit 1e-2): {'PASS' if ok else 'FAIL'}")
+    print(f"DIVERGENCE between the two rows' own passes (share of tokens past the cap at the layer, mean s = max(0, h.u - c_L)): " + " ".join(f"L{i} {edited[cap_row][i] / n_tok:.3f}/{edited[rot_row][i] / n_tok:.3f} s {mean_s[cap_row][i] / n_tok:.2f}/{mean_s[rot_row][i] / n_tok:.2f}" for i in sorted(edited[cap_row]) if i % 8 == 0 or i in (36, 63)) + f"; all layers {sum(edited[cap_row].values()) / (n_tok * len(edited[cap_row])):.3f} (cap) / {sum(edited[rot_row].values()) / (n_tok * len(edited[rot_row])):.3f} (control)")
